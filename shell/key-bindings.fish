@@ -129,52 +129,158 @@ function fzf_key_bindings
   end
 
   function fzf-history-widget -d "Show command history"
+    # Get fish major, minor, patch (empty on beta releases) version numbers
+    set -l -- v (string match -rg -- '^(\\d+)\\.(\\d+)(?:\\.(\\d+))?' $version)
+    or set -- v 3 4 0
+
+    # Get the command line data
     set -l -- command_line (commandline)
-    set -l -- current_line (commandline -L)
-    set -l -- total_lines (count $command_line)
-    set -l -- fzf_query (string escape -- $command_line[$current_line])
+    set -l -- cursor_line (commandline --line)
 
-    set -lx -- FZF_DEFAULT_COMMAND "builtin history -z --show-time=(set_color $fish_color_comment 2>/dev/null; or set_color normal)\"%F %a %T%t%s%t\"(set_color normal)"
+    # Set the history list command
+    set -l -- FZF_CTRL_R_COMMAND 'builtin history --null' \
+      '--show-time=(set_color $fish_color_comment 2>/dev/null; or set_color normal)"%F %T%t%s%t"(set_color normal)'
 
-    # Enable syntax highlighting colors on fish v4.3.3 and newer
-    if string match -qr -- '^\\d\\d+|^4\\.[4-9]|^4\\.3\\.[3-9]' $version
-      set -a -- FZF_DEFAULT_COMMAND "--color=always"
-    end
+    # Fish 4.3.3+: Enable syntax highlighting colors of commands in history list
+    test "$v[1]" -gt 4 -o \( "$v[1]" -eq 4 -a \( "$v[2]" -gt 3 -o \( "$v[2]" -eq 3 -a -n "$v[3]" -a "$v[3]" -ge 3 \) \) \)
+    and set -a -- FZF_CTRL_R_COMMAND '--color=always'
 
-    set -lx -- FZF_DEFAULT_OPTS (__fzf_defaults '' \
-      '--with-nth=2.. --nth=2..,.. --scheme=history --multi --no-multi-line' \
-      '--no-wrap --wrap-sign="\t\t\t↳ " --preview-wrap-sign="↳ " --freeze-left=1' \
-      '--bind="alt-enter:become(set -g fzf_temp {+sf3..}; string join0 -- (string split0 -- <$fzf_temp | fish_indent -i); unlink $fzf_temp &>/dev/null)"' \
-      '--bind="alt-t:change-with-nth(1,3..|3..|2..)"' \
-      "--bind='shift-delete:execute-silent(eval builtin history delete -Ce -- (string escape -n -- (string split0 -- <{+sf3..})))+reload($FZF_DEFAULT_COMMAND)'" \
-      "--bind=ctrl-r:toggle-sort,alt-r:toggle-raw --highlight-line $FZF_CTRL_R_OPTS" \
-      '--accept-nth=3.. --delimiter="\t" --tabstop=4 --ansi --read0 --print0 --with-shell='(status fish-path)\\ -c)
+    # The name of the main function will be used as prefix for the functions
+    # that are going to be run in a subshell by fzf.
+    set -l -- f (status function)
 
-    # Add dynamic preview options if preview command isn't already set by user
-    if string match -qvr -- '--preview[= ]' "$FZF_DEFAULT_OPTS"
-      # Prepend the options to allow user overrides
-      set -p -- FZF_DEFAULT_OPTS \
-        '--bind="focus,multi,resize:bg-transform:if test \\"$FZF_COLUMNS\\" -gt 100 -a \\\\( \\"$FZF_SELECT_COUNT\\" -gt 0 -o \\\\( -z \\"$FZF_WRAP\\" -a (string join0 -- <{f3..} | string length) -gt (math $FZF_COLUMNS - (switch $FZF_WITH_NTH; case 2..; echo 13; case 1,3..; echo 25; case 3..; echo 1; end)) \\\\) -o (string split0 -- <{sf3..} | fish_indent | count) -gt 1 \\\\); echo show-preview; else; echo hide-preview; end"' \
-        '--preview="test \\"$FZF_SELECT_COUNT\\" -gt 0; and string split0 -- <{+sf3..} | fish_indent (string match -q -- 3.\\\\* $version; or echo -- --only-indent) --ansi; and echo -n \\\\n; string collect -- \\\\#\\\\ {1} (string split0 -- <{sf3..}) | fish_indent --ansi"' \
-        '--preview-window="right,50%,wrap-word,follow,info,hidden"'
-    end
+    # Output the optimal value of `with-nth` according to the available columns
+    function $f.with_nth
+      set -l -- columns (string match -r -- '^\\d+$' "$FZF_COLUMNS")
+      or set -- columns $COLUMNS
 
-    set -lx FZF_DEFAULT_OPTS_FILE
-
-    # Merge history from other sessions before searching
-    test -z "$fish_private_mode"; and builtin history merge
-
-    if set -l result (eval $FZF_DEFAULT_COMMAND \| (__fzfcmd) --query=$fzf_query | string split0)
-      if test "$total_lines" -eq 1
-        commandline -- $result
+      if test "$columns" -gt 120
+        echo -- 1,3..
+      else if test "$columns" -gt 100
+        echo -- 2..
       else
-        set -l a (math $current_line - 1)
-        set -l b (math $current_line + 1)
-        commandline -- $command_line[1..$a] $result
-        commandline -a -- '' $command_line[$b..-1]
+        echo -- 3..
       end
     end
 
+    # Output the show or hide preview option, according to the terminal size,
+    # the type of highlighted command, and selection count.
+    function $f.transform_preview
+      switch $FZF_WITH_NTH;
+        case 1,3..; set -f -- hidden_columns 8
+        case 2..; set -f -- hidden_columns 16
+        case 3..; set -f -- hidden_columns 28
+        case '*'; return 1
+      end
+
+      set -l -- command_length (math (string length -- $FZF_CURRENT_ITEM) - $hidden_columns)
+      set -l -- command_count (string collect -- $FZF_CURRENT_ITEM | fish_indent | count)
+
+      if test "$FZF_COLUMNS" -gt 88 -a \( "$FZF_SELECT_COUNT" -gt 0 -o \( -z "$FZF_WRAP" -a $command_length -gt $FZF_COLUMNS \) -o $command_count -gt 1 \)
+        echo show-preview
+      else
+        echo hide-preview
+      end
+    end
+
+    # Preview the selected and/or highlighted commands, using syntax
+    # highlighting colors that are passed as arguments.
+    function $f.preview -a fzf_file
+      for fish_color in $argv[2..]
+        set -g -- (string split -- \t $fish_color)
+      end
+
+      set -l -- indent_opt '--ansi'
+      string match -q -- '3.*' $version
+      or set -a -- indent_opt '--only-indent'
+
+      if test "$FZF_SELECT_COUNT" -gt 0
+        string split0 <$fzf_file | fish_indent $indent_opt
+        echo -n \n
+      end
+
+      string replace -r -- '\\t\\d+\\t' '\\n' \#\ $FZF_CURRENT_ITEM | fish_indent $indent_opt[1]
+    end
+
+    # The arguments for the preview function, containing the currently defined
+    # fish color variables of the active shell session.
+    set -l -- preview_color_args (
+      for i in (set -n | string match 'fish_color_*')
+        string join -- \t $i $$i | string escape -n
+      end
+    )
+
+    # The number of prepended wrap sign tabs, and initial value of `with-nth`
+    set -l -- with_nth ($f.with_nth)
+    switch $with_nth;
+      case 1,3..; set -f -- wrap_tabs \t\t\t\t\t
+      case 2..; set -f -- wrap_tabs \t\t\t
+      case 3..; set -f -- wrap_tabs
+    end
+
+    # Store the definitions of subshell functions, so that they can be made
+    # available when fzf executes shell commands, and then erase them.
+    set -l -- subshell_functions (string escape -n -- (functions (functions | string match -- "$f.*") | string collect))
+    functions --erase (functions | string match -- "$f.*")
+
+    # Create local copy for prepending extra options
+    set -la -- FZF_CTRL_R_OPTS
+
+    # Set prefix transform on resize unless `with-nth` is set by user
+    string match -qr -- '--with-nth[= ]' "$FZF_CTRL_R_OPTS"
+    or set -p -- FZF_CTRL_R_OPTS "--bind='resize:+transform-with-nth($f.with_nth)'"
+
+    # Set preview options unless a preview command is already set by user
+    string match -qr -- '--preview[= ]' "$FZF_CTRL_R_OPTS"
+    or set -p -- FZF_CTRL_R_OPTS \
+      "--bind='focus,multi,resize:bg-transform:$f.transform_preview'" \
+      "--preview='$f.preview {+sf3..} $preview_color_args'" \
+      "--preview-window='right,50%,wrap-word,follow,info,hidden'"
+
+    # Create temporary files for storing commands selected for deletion, and
+    # for flagging the reformat action.
+    set -l -- delete_file (mktemp); or return 1
+    set -l -- no_reformat_flag (mktemp); or return 1
+
+    # Finalize fzf options
+    set -lx -- FZF_DEFAULT_OPTS (__fzf_defaults '' \
+      "--with-nth=$with_nth --nth=3..,.. --scheme=history --multi --no-multi-line" \
+      "--no-wrap --wrap-sign='$wrap_tabs↳ ' --preview-wrap-sign='↳ ' --freeze-left=1" \
+      '--bind="alt-t:change-with-nth(1,3..|3..|2..)"' \
+      "--bind='alt-enter:execute-silent(unlink -- $no_reformat_flag &>/dev/null)+accept'" \
+      "--bind='shift-delete:execute-silent(cat {+sf3..} >>$delete_file)+exclude-multi'" \
+      "--bind=ctrl-r:toggle-sort,alt-r:toggle-raw --highlight-line $FZF_CTRL_R_OPTS" \
+      '--accept-nth=3.. --delimiter="\t" --tabstop=4 --ansi --read0 --print0' \
+      '--with-shell='(string escape -n -- (status fish-path)" -C $subshell_functions -c"))
+
+    # Options file is already processed by __fzf_defaults
+    set -lx FZF_DEFAULT_OPTS_FILE
+
+    # Run fzf
+    set -l -- fzf_query (string escape -n -- $command_line[$cursor_line])
+    set -l -- result (eval $FZF_CTRL_R_COMMAND \| (__fzfcmd) --query=$fzf_query | string split0 | string collect)
+
+    # Process commands marked for deletion
+    if test -s "$delete_file"
+      builtin history delete -Ce -- (string split0 <$delete_file)
+      builtin history save
+    end
+    unlink -- $delete_file &>/dev/null
+
+    # Insert selected commands to command line
+    if test -n "$result"
+      test -O "$no_reformat_flag"
+      or set -- result (printf '%s' $result | fish_indent -i | string collect)
+
+      set -- command_line[$cursor_line] "$result"
+      commandline -- $command_line[..$cursor_line]
+
+      string match -q -- $cursor_line (count $command_line)
+      or commandline -a -- '' $command_line[(math $cursor_line + 1)..]
+    end
+    unlink -- $no_reformat_flag &>/dev/null
+
+    # Repaint the command line
     commandline -f repaint
   end
 

@@ -18,6 +18,13 @@ CHANGELOG
     - `fzf-preview.sh` no longer reads a file name starting with `-` as an option
     - `--tmux` and fzf-tmux escape the current directory passed to tmux, which could run a command through tmux format expansion (GHSA-c5fc-fwm2-h5g6)
     - Reported by @manus-use, @manus-pi, @gosusnkr, and @w116tjb
+- [fish] Improved CTRL-R and fixed known issues (#4979) (@bitraid)
+    - History is no longer automatically merged on start - shell sessions maintain separate histories
+    - Automatic selection/transformation of command list prefix, according to terminal size/resize
+    - Fixed wrong or missing syntax highlighting colors for preview and reloaded list on some systems
+    - Fixed an error when the value of `$fish_color_comment` starts with `#`
+    - Fixed an error when the cursor is on the first line of a multiline command when CTRL-R is pressed
+    - Fixed deleted history items remaining in memory until next invocation (or history merge)
 
 0.75.0
 ------

@@ -547,18 +547,15 @@ the following key bindings in bash, zsh, fish, and Nushell.
       - Press `ALT-T` to cycle through command prefix (timestamp, date/time, none)
     - Set `FZF_CTRL_R_OPTS` to pass additional options to fzf
       ```sh
-      # CTRL-Y to copy the command into clipboard using pbcopy
+      # Bash/Zsh: CTRL-Y to copy the command into clipboard using pbcopy
       export FZF_CTRL_R_OPTS="
         --bind 'ctrl-y:execute-silent(echo -n {2..} | pbcopy)+abort'
         --color header:italic
         --header 'Press CTRL-Y to copy command into clipboard'"
       ```
       ```fish
-      # Fish shell: Set date/time as default prefix
-      set -gx FZF_CTRL_R_OPTS "--with-nth 1,3.. --bind 'alt-t:change-with-nth(2..|3..|1,3..)'"
-
-      # Or display no prefix by default
-      set -gx FZF_CTRL_R_OPTS "--with-nth 3.. --bind 'alt-t:change-with-nth(2..|1,3..|3..)'"
+      # Fish: Set date/time as fixed prefix that doesn't change on resize
+      set -gx FZF_CTRL_R_OPTS "--with-nth 1,3.." # use 2.. for timestamp or 3.. for none
       ```
     - Can be disabled by setting `FZF_CTRL_R_COMMAND` to an empty string when
       sourcing the script
