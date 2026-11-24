@@ -19,6 +19,7 @@ CHANGELOG
     - Fixed deleted history items remaining in memory until next invocation (or history merge) (#4967)
 - [fish] Fixed SHIFT-TAB completion overwriting a global variable named `list` (#4970) (@nhooyr)
 - [fish] Fixed the option prefix (e.g. `--file=`) being dropped after a quoted argument containing ` -- ` (#4966) (@nhooyr)
+- [fish] Fixed SHIFT-TAB completion splitting quoted arguments before the current token (#4968) (@nhooyr)
 - Security fixes
     - fzf-tmux uses `LINES` and `COLUMNS` only when they are numeric, and accepts a letter only for `-x` and `-y`
     - `install` builds in a private temporary `GOPATH`
