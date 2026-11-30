@@ -9,6 +9,7 @@ import (
 	"testing"
 	"text/template"
 
+	"github.com/junegunn/fzf/src/tui"
 	"github.com/junegunn/fzf/src/util"
 )
 
@@ -581,6 +582,75 @@ func TestWrapPassThrough(t *testing.T) {
 		if got := wrapPassThrough(test.input, true); got != test.want {
 			t.Errorf("expected %q, got %q", test.want, got)
 		}
+	}
+}
+
+type previewTextWindow struct {
+	tui.Window
+	line, column int
+	text         strings.Builder
+}
+
+func (*previewTextWindow) Width() int { return 40 }
+func (w *previewTextWindow) X() int   { return w.column }
+func (w *previewTextWindow) Y() int   { return w.line }
+
+func (w *previewTextWindow) Move(y, x int) {
+	w.line, w.column = y, x
+}
+
+func (w *previewTextWindow) MoveAndClear(y, x int) {
+	w.Move(y, x)
+}
+
+func (w *previewTextWindow) Fill(text string) tui.FillReturn {
+	if text == "\n" {
+		w.Move(w.line+1, 0)
+	} else {
+		w.text.WriteString(text)
+	}
+	return tui.FillContinue
+}
+
+func (w *previewTextWindow) CFill(_, _, _ tui.Color, _ tui.Attr, text string) tui.FillReturn {
+	return w.Fill(text)
+}
+
+type previewTextRenderer struct {
+	tui.Renderer
+	sequences []string
+}
+
+func (r *previewTextRenderer) PassThrough(seq string) {
+	r.sequences = append(r.sequences, seq)
+}
+
+func TestPreviewWrappedImageWithUnknownPixelHeight(t *testing.T) {
+	for _, tc := range []struct {
+		name, sequence string
+		reserveWindow  bool
+	}{
+		{"Kitty placeholder", "\x1bPtmux;\x1b\x1b_Ga=T,U=1,f=32;AAAA\x1b\x1b\\\x1b\\", false},
+		{"Sixel", "\x1bP0;1;0q#0~~\x1b\\", true},
+		{"wrapped Sixel", "\x1bPtmux;\x1b\x1bP0;1;0q#0~~\x1b\x1b\\\x1b\\", true},
+		{"iTerm", "\x1b]1337;File=inline=1:AAAA\a", true},
+		{"wrapped iTerm", "\x1bPtmux;\x1b\x1b]1337;File=inline=1:AAAA\a\x1b\\", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			window := &previewTextWindow{}
+			renderer := &previewTextRenderer{}
+			terminal := &Terminal{pwindow: window, tui: renderer, theme: tui.EmptyTheme, activePreviewOpts: &previewOpts{}}
+			const placeholder = "preview placeholder"
+
+			terminal.renderPreviewText(3, []string{tc.sequence, placeholder}, 0, false)
+
+			if len(renderer.sequences) != 1 || renderer.sequences[0] != tc.sequence {
+				t.Errorf("preview should pass through the image sequence once, got %q", renderer.sequences)
+			}
+			if got := strings.Contains(window.text.String(), placeholder); got == tc.reserveWindow {
+				t.Errorf("placeholder visible = %v, want %v", got, !tc.reserveWindow)
+			}
+		})
 	}
 }
 

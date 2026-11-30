@@ -5097,8 +5097,13 @@ Loop:
 			for idx, passThrough := range passThroughs {
 				// Handling Sixel/iTerm image
 				requiredLines := 0
-				isSixel := strings.HasPrefix(passThrough, "\x1bP")
-				isItermImage := strings.HasPrefix(passThrough, "\x1b]1337;")
+				imageSequence := passThrough
+				// A tmux wrapper doubles the ESC that starts the inner sequence.
+				if inner, wrapped := strings.CutPrefix(passThrough, "\x1bPtmux;\x1b"); wrapped {
+					imageSequence = inner
+				}
+				isSixel := sixelBeginRegex.MatchString(imageSequence)
+				isItermImage := strings.HasPrefix(imageSequence, "\x1b]1337;")
 				isImage := isSixel || isItermImage
 				if isImage {
 					t.previewed.wipe = true
