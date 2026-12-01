@@ -27,7 +27,7 @@ jobs:
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
       with:
-        ruby-version: 3.0.0
+        ruby-version: '3.0'
 
     - name: Install packages
       run: HOMEBREW_NO_INSTALL_CLEANUP=1 brew install fish zsh tmux
