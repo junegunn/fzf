@@ -60,8 +60,8 @@ func escapeTmuxSeparator(str string) string {
 	return str
 }
 
-// '#[...]' is still processed when a substituted value is drawn, so '#' is
-// doubled. '#{...}' is already literal
+// tmux runs '#(...)' in a format-expanded argument, and still processes
+// '#[...]' when a substituted value is drawn, so '#' is doubled
 func escapeTmuxFormat(str string) string {
 	return escapeTmuxSeparator(strings.ReplaceAll(str, "#", "##"))
 }
@@ -180,7 +180,7 @@ func runTmuxFloatingPane(argStr string, dir string, windowWidth int, windowHeigh
 				escapeSingleQuote(target), escapeSingleQuote("resize-pane -Z -t "+target))
 		}
 		newPane += fmt.Sprintf(" -P -F '#{pane_id}' -t %s -c %s -x %d -y %d -X %d -Y %d %s -c %s",
-			escapeSingleQuote(target), escapeSingleQuote(dir), width-2, height-2, x, y,
+			escapeSingleQuote(target), escapeSingleQuote(escapeTmuxFormat(dir)), width-2, height-2, x, y,
 			escapeSingleQuote(sh), escapeSingleQuote(paneCmd))
 
 		// The pane is killed when the proxy process is interrupted or hung up,
@@ -245,7 +245,7 @@ func runTmux(args []string, opts *Options) (int, error) {
 	// M        Both    The mouse position
 	// W        Both    The window position on the status line
 	// S        -y      The line above or below the status line
-	tmuxArgs := []string{"display-popup", "-E", "-d", dir}
+	tmuxArgs := []string{"display-popup", "-E", "-d", escapeTmuxFormat(dir)}
 	if !opts.Tmux.border {
 		tmuxArgs = append(tmuxArgs, "-B")
 	}

@@ -226,6 +226,11 @@ echo -n "trap 'kill -SIGUSR1 -$pppid' EXIT SIGINT SIGTERM;" >> $argsf
 close="; trap - EXIT SIGINT SIGTERM $close"
 
 export TMUX=$(cut -d , -f 1,2 <<< "$TMUX")
+
+# tmux runs #(...) in the start directory, and ends a command at a trailing ;
+dir=${PWD//\#/##}
+[[ $dir = *\; ]] && dir="${dir%;}\\;"
+
 mkfifo -m o+w $fifo2
 if [[ $opt =~ "-E" ]]; then
   cat $fifo2 &
@@ -237,7 +242,7 @@ if [[ $opt =~ "-E" ]]; then
     cat <&0 > $fifo1 &
   fi
 
-  tmux popup -d "$PWD" $opt "bash $argsf" > /dev/null 2>&1
+  tmux popup -d "$dir" $opt "bash $argsf" > /dev/null 2>&1
   exit $?
 fi
 
@@ -250,7 +255,7 @@ else
   cat <&0 > $fifo1 &
 fi
 tmux \
-  split-window -c "$PWD" $opt "bash -c 'exec -a fzf bash $argsf'" $swap \
+  split-window -c "$dir" $opt "bash -c 'exec -a fzf bash $argsf'" $swap \
   $tmux_off_opts \
   > /dev/null 2>&1 || {
   "$fzf" "${args[@]}"

@@ -16,6 +16,7 @@ CHANGELOG
     - `--tmux` proxy mode no longer splits the `become` command on a NUL character
     - Hyperlinks with control characters, and image sequences in the preview with control characters, are ignored
     - `fzf-preview.sh` no longer reads a file name starting with `-` as an option
+    - `--tmux` and fzf-tmux escape the current directory passed to tmux, which could run a command through tmux format expansion (GHSA-c5fc-fwm2-h5g6)
     - Reported by @manus-use, @manus-pi, @gosusnkr, and @w116tjb
 
 0.75.0
