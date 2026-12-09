@@ -516,6 +516,28 @@ func TestInterpretCodeUnderlineColor(t *testing.T) {
 	}
 }
 
+func TestInterpretCodeHyperlinkControlChar(t *testing.T) {
+	state := interpretCode("\x1b]8;id=1;https://x.com\x1b\\", nil)
+	if state.url == nil || state.url.uri != "https://x.com" || state.url.params != "id=1" {
+		t.Errorf("valid hyperlink not parsed: %+v", state.url)
+	}
+	for _, code := range []string{
+		"\x1b]8;;https://x.com\x18\rFAKE\x1b\\",
+		"\x1b]8;id=\x1b[5n;https://x.com\x1b\\",
+		"\x1b]8;;https://x.com\u009b5n\a",
+		"\x1b]8;;https://x.com\x7f\a",
+		"\x1b]8;;https://x.com\x9b5n\a", // Raw C1 byte
+	} {
+		if state := interpretCode(code, nil); state.url != nil {
+			t.Errorf("hyperlink with control character should be ignored: %q", code)
+		}
+	}
+	// Non-ASCII is not a control character
+	if state := interpretCode("\x1b]8;;file:///tmp/파일\a", nil); state.url == nil {
+		t.Error("hyperlink with non-ASCII URI should be parsed")
+	}
+}
+
 // kernel/bpf/preload/iterators/README
 const ansiBenchmarkString = "\x1b[38;5;81m\x1b[01;31m\x1b[Kkernel/\x1b[0m\x1b[38:5:81mbpf/" +
 	"\x1b[0m\x1b[38:5:81mpreload/\x1b[0m\x1b[38;5;81miterators/" +

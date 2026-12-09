@@ -402,6 +402,13 @@ func parseAnsiCode(s string) (int, byte, string) {
 	return -1, sep, remaining
 }
 
+// C0, DEL, or C1. A raw C1 byte is invalid UTF-8
+func hasControlChar(str string) bool {
+	return !utf8.ValidString(str) || strings.ContainsFunc(str, func(r rune) bool {
+		return r < 0x20 || r >= 0x7f && r <= 0x9f
+	})
+}
+
 func interpretCode(ansiCode string, prevState *ansiState) ansiState {
 	if ansiCode == "\n" {
 		if prevState != nil {
@@ -430,7 +437,10 @@ func interpretCode(ansiCode string, prevState *ansiState) ansiState {
 			} else if paramsEnd := strings.IndexRune(ansiCode[4:], ';'); paramsEnd >= 0 {
 				params := ansiCode[4 : 4+paramsEnd]
 				uri := ansiCode[5+paramsEnd : len(ansiCode)-stLen]
-				state.url = &url{uri: uri, params: params}
+				// They are written back to the terminal as is
+				if !hasControlChar(params) && !hasControlChar(uri) {
+					state.url = &url{uri: uri, params: params}
+				}
 			}
 		}
 		return state
