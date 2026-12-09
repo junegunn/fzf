@@ -556,6 +556,42 @@ func TestExtractPassthroughs(t *testing.T) {
 	}
 }
 
+func TestIsSafePassThrough(t *testing.T) {
+	for _, seq := range []string{
+		"\x1b_Ga=T,f=100,m=1;iVBORw0KGgo=\x1b\\",
+		"\x1b_Gm=0;AAAA\x1b\\\r",
+		"\x1bP0;1;0q#0;2;0;0;0#0~~@@vv@@~~@-\x1b\\",
+		"\x1b]1337;File=inline=1;size=4:AAAA\a",
+		"\x1b]1337;File=inline=1:AAAA\x1b\\",
+		"\x1bPtmux;\x1b\x1b_Ga=T,U=1,f=32;AAAA\x1b\x1b\\\x1b\\",
+		"\x1bPtmux;\x1b\x1bP0;1;0q#0~~\x1b\x1b\\\x1b\\",
+		"\x1bPtmux;\x1b\x1b]1337;File=inline=1:AAAA\a\x1b\\",
+	} {
+		if !isSafePassThrough(seq) {
+			t.Errorf("should be safe: %q", seq)
+		}
+	}
+	for _, seq := range []string{
+		"\x1b_G\x1b[1;1H\x1b[2KFAKE\x1b\\",
+		"\x1b_G\x1b[5n\x1b\\",
+		"\x1b_Ga=T;AA\x18\rFAKE\x1b\\",
+		"\x1bP0;1;0q#0~~\x1b[5n\x1b\\",
+		"\x1b]1337;File=inline=1:AA\x1b[5n\a",
+		"\x1b]1337;File=inline=1:AA\u009b5n\a",
+		"\x1b_Ga=T;AA\x9b5n\x1b\\", // Raw C1 byte
+		"\x1bP0;1;0q#0~~é\x1b\\",
+		// Single ESC inside the tmux wrapper
+		"\x1bPtmux;\x1b\x1b_GAA\x1b[5n\x1b\x1b\\\x1b\\",
+		// Not an image
+		"\x1bPtmux;\x1b\x1b]52;c;Zm9v\a\x1b\\",
+		"\x1bPtmux;\x1b\x1bbar\x1b\\",
+	} {
+		if isSafePassThrough(seq) {
+			t.Errorf("should not be safe: %q", seq)
+		}
+	}
+}
+
 func TestWrapPassThrough(t *testing.T) {
 	for _, passThrough := range []string{
 		"\x1bPtmux;\x1b\x1b_Ga=d,d=A\x1b\x1b\\\x1b\\", // Already wrapped

@@ -4825,6 +4825,42 @@ func wrapPassThrough(passThrough string, tmux bool) string {
 	return "\x1bPtmux;" + strings.ReplaceAll(passThrough, "\x1b", "\x1b\x1b") + "\x1b\\" + suffix
 }
 
+// Whether the sequence is an image sequence with nothing else in it. It is
+// written to the terminal as is, and image data is printable ASCII, so any
+// other byte in the body could only be meant to draw outside the preview
+// window or to make the terminal reply
+func isSafePassThrough(passThrough string) bool {
+	seq := strings.TrimSuffix(passThrough, "\r")
+	if inner, ok := strings.CutPrefix(seq, "\x1bPtmux;"); ok {
+		inner = strings.TrimSuffix(inner, "\x1b\\")
+		// Every ESC is doubled
+		if strings.Contains(strings.ReplaceAll(inner, "\x1b\x1b", ""), "\x1b") {
+			return false
+		}
+		seq = strings.ReplaceAll(inner, "\x1b\x1b", "\x1b")
+	}
+	var body string
+	var ok bool
+	if after, found := strings.CutPrefix(seq, "\x1b_G"); found {
+		body, ok = strings.CutSuffix(after, "\x1b\\")
+	} else if sixelBeginRegex.MatchString(seq) {
+		body, ok = strings.CutSuffix(seq[2:], "\x1b\\")
+	} else if after, found := strings.CutPrefix(seq, "\x1b]1337;"); found {
+		if body, ok = strings.CutSuffix(after, "\a"); !ok {
+			body, ok = strings.CutSuffix(after, "\x1b\\")
+		}
+	}
+	if !ok {
+		return false
+	}
+	for i := 0; i < len(body); i++ {
+		if body[i] < 0x20 || body[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // Whether the sequence draws an image. Kitty commands that only transmit or
 // delete do not
 func isImagePassThrough(passThrough string) bool {
@@ -5081,6 +5117,7 @@ Loop:
 		}
 
 		passThroughs, line := extractPassThroughs(line)
+		passThroughs = slices.DeleteFunc(passThroughs, func(s string) bool { return !isSafePassThrough(s) })
 		line = strings.TrimLeft(strings.TrimRight(line, "\r\n"), "\r")
 
 		if lineNo >= height || t.pwindow.Y() == height-1 && t.pwindow.X() > 0 {

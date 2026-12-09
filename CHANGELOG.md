@@ -14,7 +14,7 @@ CHANGELOG
     - fzf-tmux uses `LINES` and `COLUMNS` only when they are numeric, and accepts a letter only for `-x` and `-y`
     - `install` builds in a private temporary `GOPATH`
     - `--tmux` proxy mode no longer splits the `become` command on a NUL character
-    - Hyperlinks with control characters are ignored
+    - Hyperlinks with control characters, and image sequences in the preview with control characters, are ignored
     - `fzf-preview.sh` no longer reads a file name starting with `-` as an option
     - Reported by @manus-use, @manus-pi, @gosusnkr, and @w116tjb
 
