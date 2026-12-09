@@ -63,3 +63,13 @@ func TestLabelUpdater(t *testing.T) {
 	}
 	t.Logf("applied %d of %d updates", len(applied), last+1)
 }
+
+func TestBecomeRecords(t *testing.T) {
+	env := []string{"A=1", "FZF_QUERY=x\x00BASH_ENV=$(cmd)", "B=2"}
+	if got := becomeRecords("vim 'a'", env); got != "vim 'a'\x00A=1\x00B=2" {
+		t.Errorf("env with NUL should be dropped, got %q", got)
+	}
+	if got := becomeRecords("vim 'a\x00BASH_ENV=$(cmd)\x00'", env); got != "" {
+		t.Errorf("command with NUL should fail, got %q", got)
+	}
+}

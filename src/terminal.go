@@ -7199,7 +7199,7 @@ func (t *Terminal) Loop() error {
 					}
 
 					if len(t.proxyScript) > 0 {
-						data := strings.Join(append([]string{command}, t.environ()...), "\x00")
+						data := becomeRecords(command, t.environ())
 						os.WriteFile(t.proxyScript+becomeSuffix, []byte(data), 0600)
 						req(reqBecome)
 					} else {

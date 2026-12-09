@@ -20,6 +20,22 @@ import (
 
 const becomeSuffix = ".become"
 
+// The become file is the command and the environment, separated by NUL. A
+// NUL inside them would split a record, and exec(2) would reject it anyway.
+// An empty result fails the become
+func becomeRecords(command string, environ []string) string {
+	if strings.ContainsRune(command, 0) {
+		return ""
+	}
+	records := []string{command}
+	for _, env := range environ {
+		if !strings.ContainsRune(env, 0) {
+			records = append(records, env)
+		}
+	}
+	return strings.Join(records, "\x00")
+}
+
 // Withheld from the environment replay below, so an outer value cannot
 // override what the floating pane set
 const internalEnvPrefix = "__FZF_INTERNAL_"
