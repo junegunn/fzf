@@ -9,6 +9,7 @@ CHANGELOG
 - Fixed a character under the cursor being erased on Terminal.app when fzf starts (#4963) (@nhooyr)
 - [bash] Fixed CTRL-R showing the oldest history entry with an extra empty line and not removing it as a duplicate (#4962) (@GladTechInfo)
 - Fixed Kitty image preview showing nothing in a tmux popup when the image command is wrapped for tmux (#4972) (@jipeng6036-del)
+- Fixed `--preview-window follow` not scrolling to the end when the new preview command takes a while to print its first line
 
 0.75.0
 ------

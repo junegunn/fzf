@@ -450,6 +450,20 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert lines.any_include?('2/3 │') }
   end
 
+  def test_preview_follow_delayed_output
+    # The second preview takes longer than the 'Loading' delay
+    preview = 'case {} in 1) seq 1000;; *) sleep 1; seq 100;; esac; sleep 1000'
+    tmux.send_keys %(seq 3 | #{FZF} --preview '#{preview}' --preview-window follow --bind ctrl-k:preview-up), :Enter
+    tmux.until { |lines| assert lines.any_include?('/1000') }
+    [[], %w[C-k C-k]].each do |scroll|
+      tmux.send_keys(*scroll) unless scroll.empty?
+      tmux.send_keys :Up
+      tmux.until { |lines| assert(lines.any? { it.match?(/│ 100\s+│/) }) }
+      tmux.send_keys :Down
+      tmux.until { |lines| assert(lines.any? { it.match?(/│ 1000\s+│/) }) }
+    end
+  end
+
   def test_close
     tmux.send_keys "seq 100 | #{FZF} --preview 'echo foo' --bind ctrl-c:close", :Enter
     tmux.until { |lines| assert_equal 100, lines.match_count }

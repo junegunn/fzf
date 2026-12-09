@@ -161,6 +161,7 @@ type waitState struct {
 
 type previewer struct {
 	version    int64
+	pending    bool // No output of the current version displayed yet
 	lines      []string
 	offset     int
 	scrollable bool
@@ -1173,7 +1174,7 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		initialPreviewOpts: opts.Preview,
 		previewOpts:        opts.Preview,
 		activePreviewOpts:  &opts.Preview,
-		previewer:          previewer{0, []string{}, 0, false, true, disabledState, "", []bool{}, [2]int{0, 0}},
+		previewer:          previewer{0, false, []string{}, 0, false, true, disabledState, "", []bool{}, [2]int{0, 0}},
 		previewed:          previewed{0, 0, 0, false, false, false, false},
 		previewBox:         previewBox,
 		eventBox:           eventBox,
@@ -6807,8 +6808,9 @@ func (t *Terminal) Loop() error {
 						return
 					case reqPreviewDisplay:
 						result := value.(previewResult)
-						if t.previewer.version != result.version {
+						if t.previewer.version != result.version || t.previewer.pending {
 							t.previewer.version = result.version
+							t.previewer.pending = false
 							t.previewer.following.Force(t.activePreviewOpts.follow)
 							if t.previewer.following.Enabled() {
 								t.previewer.offset = 0
@@ -6825,7 +6827,10 @@ func (t *Terminal) Loop() error {
 					case reqPreviewRefresh:
 						t.printPreview()
 					case reqPreviewDelayed:
-						t.previewer.version = value.(int64)
+						if version := value.(int64); t.previewer.version != version {
+							t.previewer.version = version
+							t.previewer.pending = true
+						}
 						t.printPreviewDelayed()
 					case reqPrintQuery:
 						exit(func() int {
