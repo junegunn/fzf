@@ -11,8 +11,8 @@ CHANGELOG
 - Fixed Kitty image preview showing nothing in a tmux popup when the image command is wrapped for tmux (#4972) (@jipeng6036-del)
 - Fixed `--preview-window follow` not scrolling to the end when the new preview command takes a while to print its first line
 - Security fixes
-    - fzf-tmux uses `LINES` and `COLUMNS` only when they are numeric
-    - Reported by @manus-use and @manus-pi
+    - fzf-tmux uses `LINES` and `COLUMNS` only when they are numeric, and accepts a letter only for `-x` and `-y`
+    - Reported by @manus-use, @manus-pi, and @gosusnkr
 
 0.75.0
 ------

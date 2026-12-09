@@ -76,11 +76,14 @@ while [[ $# -gt 0 ]]; do
           close="; tmux swap-pane -D"
         fi
       fi
+      # A letter is a popup position (e.g. -xC), not a size
+      valid='^[0-9%,]+$'
+      [[ $arg =~ ^-[xy] ]] && valid='^([0-9%,]+|[A-Z])$'
       if [[ ${#arg} -gt 2 ]]; then
         size="${arg:2}"
-        [[ $size =~ ^[0-9%,]+$ || $size =~ ^[A-Z]$ ]] || continue
+        [[ $size =~ $valid ]] || continue
       else
-        if [[ $1 =~ ^[0-9%,]+$ ]] || [[ $1 =~ ^[A-Z]$ ]]; then
+        if [[ $1 =~ $valid ]]; then
           size="$1"
           shift
         else
