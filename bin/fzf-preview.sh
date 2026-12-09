@@ -26,11 +26,14 @@ if [[ ! -r $file ]]; then
   fi
 fi
 
+# Do not let a file name be read as an option
+[[ $file = -* ]] && file=./$file
+
 type=$(file --brief --dereference --mime -- "$file")
 
 if [[ ! $type =~ image/ ]]; then
   if [[ $type =~ =binary ]]; then
-    file "$1"
+    file "$file"
     exit
   fi
 
@@ -40,7 +43,7 @@ if [[ ! $type =~ image/ ]]; then
   elif command -v bat > /dev/null; then
     batname="bat"
   else
-    cat "$1"
+    cat "$file"
     exit
   fi
 
