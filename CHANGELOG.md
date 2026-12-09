@@ -10,6 +10,9 @@ CHANGELOG
 - [bash] Fixed CTRL-R showing the oldest history entry with an extra empty line and not removing it as a duplicate (#4962) (@GladTechInfo)
 - Fixed Kitty image preview showing nothing in a tmux popup when the image command is wrapped for tmux (#4972) (@jipeng6036-del)
 - Fixed `--preview-window follow` not scrolling to the end when the new preview command takes a while to print its first line
+- Security fixes
+    - fzf-tmux uses `LINES` and `COLUMNS` only when they are numeric
+    - Reported by @manus-use and @manus-pi
 
 0.75.0
 ------
