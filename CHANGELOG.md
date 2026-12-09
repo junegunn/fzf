@@ -12,7 +12,8 @@ CHANGELOG
 - Fixed `--preview-window follow` not scrolling to the end when the new preview command takes a while to print its first line
 - Security fixes
     - fzf-tmux uses `LINES` and `COLUMNS` only when they are numeric, and accepts a letter only for `-x` and `-y`
-    - Reported by @manus-use, @manus-pi, and @gosusnkr
+    - `install` builds in a private temporary `GOPATH`
+    - Reported by @manus-use, @manus-pi, @gosusnkr, and @w116tjb
 
 0.75.0
 ------

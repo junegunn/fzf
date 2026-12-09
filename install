@@ -124,8 +124,12 @@ try_curl() {
     if [[ $1 =~ tar.gz$ ]]; then
       curl -fL $1 | tar $tar_opts
     else
-      local temp=${TMPDIR:-/tmp}/fzf.zip
-      curl -fLo "$temp" $1 && unzip -o "$temp" && rm -f "$temp"
+      local temp ret
+      temp=$(mktemp "${TMPDIR:-/tmp}/fzf.XXXXXX") || return
+      curl -fLo "$temp" $1 && unzip -o "$temp"
+      ret=$?
+      rm -f "$temp"
+      return $ret
     fi
 }
 
@@ -134,8 +138,12 @@ try_wget() {
     if [[ $1 =~ tar.gz$ ]]; then
       wget -O - $1 | tar $tar_opts
     else
-      local temp=${TMPDIR:-/tmp}/fzf.zip
-      wget -O "$temp" $1 && unzip -o "$temp" && rm -f "$temp"
+      local temp ret
+      temp=$(mktemp "${TMPDIR:-/tmp}/fzf.XXXXXX") || return
+      wget -O "$temp" $1 && unzip -o "$temp"
+      ret=$?
+      rm -f "$temp"
+      return $ret
     fi
 }
 
@@ -206,17 +214,26 @@ if [ -n "$binary_error" ]; then
   fi
   if command -v go > /dev/null; then
     echo -n "Building binary (go install github.com/junegunn/fzf) ... "
+    temp_gopath=
     if [ -z "${GOPATH-}" ]; then
-      export GOPATH="${TMPDIR:-/tmp}/fzf-gopath"
-      mkdir -p "$GOPATH"
+      temp_gopath=$(mktemp -d "${TMPDIR:-/tmp}/fzf-gopath.XXXXXX") || exit 1
+      export GOPATH=$temp_gopath
     fi
     if go install -ldflags "-s -w -X main.version=$version -X main.revision=go-install" github.com/junegunn/fzf; then
       echo "OK"
       cp "$GOPATH/bin/fzf" "$fzf_base/bin/"
+      status=0
     else
       echo "Failed to build binary. Installation failed."
-      exit 1
+      status=1
     fi
+    # Files in the module cache are read-only. 'go clean -modcache' would
+    # remove GOMODCACHE instead if the user set it
+    if [ -n "$temp_gopath" ]; then
+      chmod -R u+w "$temp_gopath"
+      rm -rf "$temp_gopath"
+    fi
+    [ $status -eq 0 ] || exit 1
   else
     echo "go executable not found. Installation failed."
     exit 1
