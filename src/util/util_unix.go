@@ -16,6 +16,7 @@ import (
 type Executor struct {
 	shell   string
 	args    []string
+	quote   string
 	escaper *strings.Replacer
 }
 
@@ -32,17 +33,23 @@ func NewExecutor(withShell string) *Executor {
 		args = []string{"-c"}
 	}
 
+	quote := "'"
 	var escaper *strings.Replacer
 	tokens := strings.Split(shell, "/")
-	if tokens[len(tokens)-1] == "fish" {
+	switch tokens[len(tokens)-1] {
+	case "fish":
 		// https://fishshell.com/docs/current/language.html#quotes
 		// > The only meaningful escape sequences in single quotes are \', which
 		// > escapes a single quote and \\, which escapes the backslash symbol.
 		escaper = strings.NewReplacer("\\", "\\\\", "'", "\\'")
-	} else {
+	case "nu":
+		// Nushell single-quoted strings cannot contain a single quote
+		quote = `"`
+		escaper = nushellEscaper
+	default:
 		escaper = strings.NewReplacer("'", "'\\''")
 	}
-	return &Executor{shell, args, escaper}
+	return &Executor{shell, args, quote, escaper}
 }
 
 // ExecCommand executes the given command with $SHELL
@@ -55,7 +62,7 @@ func (x *Executor) ExecCommand(command string, setpgid bool) *exec.Cmd {
 }
 
 func (x *Executor) QuoteEntry(entry string) string {
-	return "'" + x.escaper.Replace(entry) + "'"
+	return x.quote + x.escaper.Replace(entry) + x.quote
 }
 
 func (x *Executor) Become(stdin *os.File, environ []string, command string) {

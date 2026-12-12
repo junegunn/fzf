@@ -11,6 +11,9 @@ import (
 	"github.com/rivo/uniseg"
 )
 
+// nushellEscaper escapes a string for a double-quoted Nushell string
+var nushellEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 // StringWidth returns string width where each CR/LF character takes 1 column
 func StringWidth(s string) int {
 	return uniseg.StringWidth(s) + strings.Count(s, "\n") + strings.Count(s, "\r")

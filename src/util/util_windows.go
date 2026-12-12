@@ -22,6 +22,7 @@ const (
 	shellTypeCmd
 	shellTypePowerShell
 	shellTypePwsh
+	shellTypeNushell
 )
 
 var escapeRegex = regexp.MustCompile(`[&|<>()^%!"]`)
@@ -54,6 +55,8 @@ func NewExecutor(withShell string) *Executor {
 	} else if strings.HasPrefix(basename, "powershell") {
 		shellType = shellTypePowerShell
 		defaultArgs = []string{"-NoProfile", "-Command"}
+	} else if strings.TrimSuffix(strings.ToLower(basename), ".exe") == "nu" {
+		shellType = shellTypeNushell
 	}
 	if len(args) > 0 {
 		args = args[1:]
@@ -88,7 +91,7 @@ func (x *Executor) ExecCommand(command string, setpgid bool) *exec.Cmd {
 
 	var creationFlags uint32
 	// Set new process group for pwsh (PowerShell 7+) and unknown/posix-ish shells
-	if setpgid && (x.shellType == shellTypePwsh || x.shellType == shellTypeUnknown) {
+	if setpgid && (x.shellType == shellTypePwsh || x.shellType == shellTypeUnknown || x.shellType == shellTypeNushell) {
 		creationFlags = windows.CREATE_NEW_PROCESS_GROUP
 	}
 
@@ -183,6 +186,8 @@ func (x *Executor) QuoteEntry(entry string) string {
 	case shellTypePowerShell, shellTypePwsh:
 		escaped := strings.ReplaceAll(entry, `"`, `\"`)
 		return "'" + strings.ReplaceAll(escaped, "'", "''") + "'"
+	case shellTypeNushell:
+		return `"` + nushellEscaper.Replace(entry) + `"`
 	default:
 		return "'" + strings.ReplaceAll(entry, "'", "'\\''") + "'"
 	}

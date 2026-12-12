@@ -31,6 +31,8 @@ func TestNewWindowsExecutor(t *testing.T) {
 		{"powershell_env", "powershell.exe", "", "powershell.exe", shellTypePowerShell, []string{"-NoProfile", "-Command"}},
 		{"pwsh_env", "pwsh.exe", "", "pwsh.exe", shellTypePwsh, []string{"-NoProfile", "-Command"}},
 		{"custom_env", "custom-shell", "", "custom-shell", shellTypeUnknown, []string{"-c"}},
+		{"nu_env", "nu.exe", "", "nu.exe", shellTypeNushell, []string{"-c"}},
+		{"nu_path_env", `C:\Program Files\nu\bin\nu.exe`, "", `C:\Program Files\nu\bin\nu.exe`, shellTypeNushell, []string{"-c"}},
 		{"cmd_explicit", "powershell.exe", "cmd.exe /d /c", "cmd.exe", shellTypeCmd, []string{"/d", "/c"}},
 		{"cmd_path_explicit", "", `C:\Windows\System32\cmd.exe /d /s /c`, `C:\Windows\System32\cmd.exe`, shellTypeCmd, []string{"/d", "/s", "/c"}},
 		{"powershell_explicit", "cmd.exe", "powershell.exe -NoLogo -NonInteractive -Command", "powershell.exe", shellTypePowerShell, []string{"-NoLogo", "-NonInteractive", "-Command"}},
@@ -62,6 +64,7 @@ func TestWindowsExecutorQuoteEntry(t *testing.T) {
 		{"powershell.exe -NoProfile -Command", `'hello 한글 O''Brien & \"quoted\"'`},
 		{"pwsh.exe -NoProfile -Command", `'hello 한글 O''Brien & \"quoted\"'`},
 		{"custom-shell -c", `'hello 한글 O'\''Brien & "quoted"'`},
+		{"nu.exe -c", `"hello 한글 O'Brien & \"quoted\""`},
 	} {
 		t.Run(test.withShell, func(t *testing.T) {
 			if got := NewExecutor(test.withShell).QuoteEntry(entry); got != test.want {
@@ -81,6 +84,7 @@ func TestWindowsExecutorProcessGroup(t *testing.T) {
 		{"powershell.exe -NoLogo -Command", 0, []string{"-NoLogo", "-Command"}},
 		{"pwsh.exe -NoLogo -Command", windows.CREATE_NEW_PROCESS_GROUP, []string{"-NonInteractive", "-NoLogo", "-Command"}},
 		{"custom-shell -e", windows.CREATE_NEW_PROCESS_GROUP, []string{"-e"}},
+		{"nu.exe -c", windows.CREATE_NEW_PROCESS_GROUP, []string{"-c"}},
 	} {
 		t.Run(test.withShell, func(t *testing.T) {
 			x := NewExecutor(test.withShell)
