@@ -218,11 +218,6 @@ func IsWindows() bool {
 	return true
 }
 
-// SetNonblock executes syscall.SetNonblock on file descriptor
-func SetNonblock(file *os.File, nonblock bool) {
-	syscall.SetNonblock(syscall.Handle(file.Fd()), nonblock)
-}
-
 // Read executes syscall.Read on file descriptor
 func Read(fd int, b []byte) (int, error) {
 	return syscall.Read(syscall.Handle(fd), b)

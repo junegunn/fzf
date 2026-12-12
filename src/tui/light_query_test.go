@@ -467,3 +467,33 @@ func TestMouseOffsetFdFromOtherGoroutine(t *testing.T) {
 	}
 	written()
 }
+
+// A key must not wait for the next keystroke when another goroutine puts the
+// file in blocking mode while the key is read, as the render loop does by
+// calling Fd() on every redraw
+func TestGetCharFdFromOtherGoroutine(t *testing.T) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { inR.Close(); inW.Close() })
+	out, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &LightRenderer{ttyin: inR, ttyout: out, escDelay: defaultEscDelay}
+	t.Cleanup(keepCallingFd(r.ttyin))
+	for _, key := range "abcde" {
+		inW.WriteString(string(key))
+		done := make(chan Event, 1)
+		go func() { done <- r.GetChar(false) }()
+		select {
+		case ev := <-done:
+			if ev.Char != key {
+				t.Fatalf("got %q, want %q", ev.Char, key)
+			}
+		case <-time.After(10 * defaultEscDelay * time.Millisecond):
+			t.Fatalf("blocked after reading %q", key)
+		}
+	}
+}

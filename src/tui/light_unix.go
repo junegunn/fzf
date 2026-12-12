@@ -253,18 +253,24 @@ func (r *LightRenderer) queryOffset() (int, bool) {
 	return 0, false
 }
 
-// readAvailable reads what has arrived without waiting for more. It checks
-// with select instead of relying on O_NONBLOCK, which another goroutine can
-// clear at any time, as os.File.Fd() puts the file back in blocking mode.
-func (r *LightRenderer) readAvailable(chunk []byte) int {
-	fd := r.fd()
+// readyNow reports whether a read from fd would not block. It is checked with
+// select instead of relying on O_NONBLOCK, which another goroutine can clear
+// at any time, as os.File.Fd() puts the file back in blocking mode.
+func readyNow(fd int) bool {
 	var rfds unix.FdSet
 	if fd >= len(rfds.Bits)*unix.NFDBITS {
-		return 0
+		return false
 	}
 	rfds.Set(fd)
 	var tv unix.Timeval
-	if n, err := unix.Select(fd+1, &rfds, nil, nil, &tv); err != nil || n == 0 {
+	n, err := unix.Select(fd+1, &rfds, nil, nil, &tv)
+	return err == nil && n > 0
+}
+
+// readAvailable reads what has arrived without waiting for more
+func (r *LightRenderer) readAvailable(chunk []byte) int {
+	fd := r.fd()
+	if !readyNow(fd) {
 		return 0
 	}
 	n, _ := util.Read(fd, chunk)
@@ -301,8 +307,10 @@ func (r *LightRenderer) readRest(buffer []byte, chunk []byte) []byte {
 func (r *LightRenderer) getch(cancellable bool, nonblock bool) (int, getCharResult) {
 	fd := r.fd()
 	getter := func() (int, getCharResult) {
+		if nonblock && !readyNow(fd) {
+			return 0, getCharError
+		}
 		b := make([]byte, 1)
-		util.SetNonblock(r.ttyin, nonblock)
 		_, err := util.Read(fd, b)
 		if err != nil {
 			return 0, getCharError
