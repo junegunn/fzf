@@ -31,6 +31,9 @@ CHANGELOG
 - [fish] Fixed SHIFT-TAB completion overwriting a global variable named `list` (#4970) (@nhooyr)
 - [fish] Fixed the option prefix (e.g. `--file=`) being dropped after a quoted argument containing ` -- ` (#4966) (@nhooyr)
 - [fish] Fixed SHIFT-TAB completion splitting quoted arguments before the current token (#4968) (@nhooyr)
+- [fish] Improved ALT-C (#4982) (@bitraid)
+    - Make draw new prompt after changing directory, and fixed error messages being hidden on command failure
+    - Improved the execution of custom command
 - Security fixes
     - fzf-tmux uses `LINES` and `COLUMNS` only when they are numeric, and accepts a letter only for `-x` and `-y`
     - `install` builds in a private temporary `GOPATH`
