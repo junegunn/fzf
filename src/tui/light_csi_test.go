@@ -260,7 +260,9 @@ func TestKeyAfterSequence(t *testing.T) {
 		{"\x1b[<0;1;\x1b[AM", true, Invalid, 3},
 		{"\x1b[<0;1;1xM", true, Invalid, 9},
 	} {
-		r := &LightRenderer{buffer: []byte(c.sequence), mouse: c.mouse}
+		// Fullscreen, so that mouse events do not query the terminal
+		r := &LightRenderer{buffer: []byte(c.sequence), fullscreen: true}
+		r.mouse.Store(c.mouse)
 		sz := 1
 		event := r.escSequence(&sz)
 		if event.Type != c.event {

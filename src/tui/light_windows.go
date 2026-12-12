@@ -123,6 +123,17 @@ func (r *LightRenderer) restoreTerminal() {
 	r.mutex.Unlock()
 }
 
+// rawSize is the size of the console window, for checking if it has
+// changed. Unlike Size, it does not call maxHeightFunc, which reads the layout
+// state of the finder and is not safe to call from the input loop.
+func (r *LightRenderer) rawSize() TermSize {
+	var bufferInfo windows.ConsoleScreenBufferInfo
+	if err := windows.GetConsoleScreenBufferInfo(windows.Handle(r.outHandle), &bufferInfo); err != nil {
+		return TermSize{}
+	}
+	return TermSize{int(bufferInfo.Window.Bottom - bufferInfo.Window.Top), int(bufferInfo.Window.Right - bufferInfo.Window.Left), 0, 0}
+}
+
 func (r *LightRenderer) Size() TermSize {
 	var w, h int
 	var bufferInfo windows.ConsoleScreenBufferInfo
@@ -149,6 +160,18 @@ func (r *LightRenderer) findOffset() (row int, col int) {
 		return -1, -1
 	}
 	return int(bufferInfo.CursorPosition.Y), int(bufferInfo.CursorPosition.X)
+}
+
+// queryOffset returns the row of our area. The console API answers for the
+// cursor, so nothing has to be read from the input.
+func (r *LightRenderer) queryOffset() (int, bool) {
+	r.outMutex.Lock()
+	defer r.outMutex.Unlock()
+	row, _ := r.findOffset()
+	if row < 0 {
+		return 0, false
+	}
+	return row - r.flushedY, true
 }
 
 // The console API answers for the cursor, and there is no reply to parse for

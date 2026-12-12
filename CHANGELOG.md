@@ -20,6 +20,8 @@ CHANGELOG
 - Fixed a character under the cursor being erased on Terminal.app when fzf starts (#4963) (@nhooyr)
 - [bash] Fixed CTRL-R showing the oldest history entry with an extra empty line and not removing it as a duplicate (#4962) (@GladTechInfo)
 - Fixed Kitty image preview showing nothing in a tmux popup when the image command is wrapped for tmux (#4972) (@jipeng6036-del)
+- Fixed mouse clicks selecting the wrong item in `--height` mode after a terminal resize, and mouse input being disabled after CTRL-Z (#4956)
+- Fixed input sometimes being echoed by the terminal instead of being read by fzf after resuming from CTRL-Z
 - Fixed `--preview-window follow` not scrolling to the end when the new preview command takes a while to print its first line
 - [fish] Improved CTRL-R and fixed known issues (@bitraid)
     - History is no longer automatically merged on start - shell sessions maintain separate histories
