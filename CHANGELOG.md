@@ -23,6 +23,7 @@ CHANGELOG
 - Fixed mouse clicks selecting the wrong item in `--height` mode after a terminal resize, and mouse input being disabled after CTRL-Z (#4956)
 - Fixed input sometimes being echoed by the terminal instead of being read by fzf after resuming from CTRL-Z
 - Fixed a key sometimes being handled only after the next key was pressed
+- Fixed mouse input not working after a long-running `execute-silent`, and mouse reporting staying on while fzf was suspended with CTRL-Z in `--height` mode
 - Fixed `--preview-window follow` not scrolling to the end when the new preview command takes a while to print its first line
 - [fish] Improved CTRL-R and fixed known issues (@bitraid)
     - History is no longer automatically merged on start - shell sessions maintain separate histories

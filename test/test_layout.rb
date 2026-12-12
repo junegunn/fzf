@@ -207,6 +207,19 @@ class TestLayout < TestInteractive
     assert_equal '4', fzf_output
   end
 
+  def test_mouse_mode_after_long_execute_silent
+    mouse_mode = -> { IO.popen(%W[tmux display -p -t #{tmux.win} \#{mouse_sgr_flag}], &:read).strip }
+    tmux.send_keys %(seq 10 | #{FZF} --bind 'ctrl-x:execute-silent(sleep 1.5)'), :Enter
+    tmux.until { |lines| assert_equal 10, lines.match_count }
+    assert_equal '1', mouse_mode.call
+    # Long enough for fzf to give the terminal to the command
+    tmux.send_keys 'C-x'
+    sleep(2)
+    tmux.send_keys '1'
+    tmux.until { |lines| assert_equal 2, lines.match_count }
+    assert_equal '1', mouse_mode.call
+  end
+
   def test_height_range_fit
     tmux.send_keys 'seq 3 | fzf --height ~100% --info=inline --border rounded', :Enter
     expected = <<~OUTPUT
