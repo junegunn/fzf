@@ -287,7 +287,7 @@ function fzf_key_bindings
 
   function fzf-cd-widget -d "Change directory"
     set -l commandline (__fzf_parse_commandline)
-    set -lx dir $commandline[1]
+    set -l dir $commandline[1]
     set -l fzf_query $commandline[2]
     set -l prefix $commandline[3]
 
@@ -296,11 +296,19 @@ function fzf_key_bindings
       "$FZF_ALT_C_OPTS --no-multi --print0")
 
     set -lx FZF_DEFAULT_OPTS_FILE
-    set -lx FZF_DEFAULT_COMMAND "$FZF_ALT_C_COMMAND"
+    set -lx FZF_DEFAULT_COMMAND
 
-    if set -l result (eval (__fzfcmd) --query=$fzf_query --walker-root=$dir | string split0)
+    if test -n "$FZF_ALT_C_COMMAND"
+      set -f result (eval $FZF_ALT_C_COMMAND \| (__fzfcmd) --query=$fzf_query | string split0)
+    else
+      set -f result (eval (__fzfcmd) --walker-root=$dir --query=$fzf_query | string split0)
+    end
+
+    if test -n "$result"
+      echo -n \n
       cd -- $result
-      commandline -rt -- $prefix
+      and commandline -rt -- $prefix
+      string repeat -Nn (fish_prompt | count) \n
     end
 
     commandline -f repaint
