@@ -1785,6 +1785,36 @@ class TestCore < TestInteractive
     tmux.until { assert_match(%r{[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] 100/100}, it[-1]) }
   end
 
+  def test_spinner_custom
+    tmux.send_keys "#{FZF} --spinner 🌑a --bind 'start:reload:seq 100; sleep 10'", :Enter
+    tmux.until { assert_match(%r{^(🌑|a ) 100/100}, it[-2]) }
+  end
+
+  def test_spinner_custom_right
+    tmux.send_keys "#{FZF} --info=right --separator x --spinner 🌑a --bind 'start:reload:seq 100; sleep 10'", :Enter
+    tmux.until { assert_match(%r{xxx (🌑|a ) 100/100$}, it[-2]) }
+  end
+
+  def test_no_spinner
+    tmux.send_keys "#{FZF} --separator x --no-spinner --bind 'start:reload:seq 100; sleep 10'", :Enter
+    tmux.until { assert_match(%r{^100/100 xxx}, it[-2]) }
+  end
+
+  def test_no_spinner_right
+    tmux.send_keys "#{FZF} --info=right --separator x --spinner '' --bind 'start:reload:seq 100; sleep 10'", :Enter
+    tmux.until { assert_match(%r{xxx 100/100$}, it[-2]) }
+  end
+
+  def test_no_spinner_inline
+    tmux.send_keys "#{FZF} --info=inline --separator x --no-spinner --bind 'start:reload:seq 100; sleep 10'", :Enter
+    tmux.until { assert_match(%r{^> +< 100/100 xxx}, it[-1]) }
+  end
+
+  def test_no_spinner_inline_right
+    tmux.send_keys "#{FZF} --info=inline-right --no-spinner --bind 'start:reload:seq 100; sleep 10'", :Enter
+    tmux.until { assert_match(%r{^> +100/100$}, it[-1]) }
+  end
+
   def test_info_inline_right_clearance
     tmux.send_keys "seq 100000 | #{FZF} --info inline-right", :Enter
     tmux.until { assert_match(%r{100000/100000}, it[-1]) }

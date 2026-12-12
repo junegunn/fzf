@@ -571,6 +571,19 @@ func TestValidateSign(t *testing.T) {
 	}
 }
 
+func TestValidateSpinner(t *testing.T) {
+	for _, spinner := range []string{"", " ", "-\\|/", "🌑🌒🌓", "아이", "e\u0301"} {
+		if err := validateSpinner(spinner); err != nil {
+			t.Errorf("%q caused error: %v", spinner, err)
+		}
+	}
+	for _, spinner := range []string{"a\tb", "a\rb", "a\x1bb", "a\u200bb", "\u0301"} {
+		if err := validateSpinner(spinner); err == nil {
+			t.Errorf("%q did not cause error", spinner)
+		}
+	}
+}
+
 func TestParseSingleActionList(t *testing.T) {
 	actions, _ := parseSingleActionList("Execute@foo+bar,baz@+up+up+reload:down+down", false)
 	if len(actions) != 4 {

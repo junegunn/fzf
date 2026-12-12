@@ -826,6 +826,20 @@ e.g.
 A synonym for \fB\-\-info=hidden\fB
 
 .TP
+.BI "\-\-spinner=" "CHARS"
+Characters for the spinner animation shown while fzf is reading the input.
+Each character is a frame. Double\-width characters are allowed. An empty
+string hides the spinner, and the space reserved for it is used for the info.
+To hide the spinner but keep the space, use a single space.
+
+e.g.
+     \fBfzf \-\-spinner '🌑🌒🌓🌔🌕🌖🌗🌘'\fR
+
+.TP
+.B "\-\-no\-spinner"
+Do not display the spinner. A synonym for \fB\-\-spinner=''\fB
+
+.TP
 .BI "\-\-separator=" "STR"
 The given string will be repeated to form the horizontal separator on the info
 line (default: '─' or '\-' depending on \fB\-\-no\-unicode\fR).

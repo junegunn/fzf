@@ -185,6 +185,7 @@ _fzf_opts_completion() {
     --no-multi-line
     --no-scrollbar
     --no-separator
+    --no-spinner
     --padding
     --pointer
     --preview
@@ -202,6 +203,7 @@ _fzf_opts_completion() {
     --scrollbar
     --separator
     --smart-case
+    --spinner
     --style
     --sync
     --tabstop

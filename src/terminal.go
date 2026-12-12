@@ -282,6 +282,7 @@ type Terminal struct {
 	separatorLen         int
 	separatorAuto        bool
 	spinner              []string
+	spinnerWidth         int
 	promptString         string
 	prompt               func()
 	promptLen            int
@@ -971,6 +972,23 @@ func makeSpinner(unicode bool) []string {
 	return []string{`-`, `\`, `|`, `/`, `-`, `\`, `|`, `/`}
 }
 
+// Each grapheme cluster is a frame. Narrower frames are padded to the width of
+// the widest one.
+func parseSpinner(str string) ([]string, int) {
+	frames := []string{}
+	width := 0
+	gr := uniseg.NewGraphemes(str)
+	for gr.Next() {
+		frame := string(gr.Runes())
+		frames = append(frames, frame)
+		width = max(width, uniseg.StringWidth(frame))
+	}
+	for idx, frame := range frames {
+		frames[idx] = frame + strings.Repeat(" ", width-uniseg.StringWidth(frame))
+	}
+	return frames, width
+}
+
 func evaluateHeight(opts *Options, termHeight int) int {
 	size := opts.Height.size
 	if opts.Height.percent {
@@ -1062,7 +1080,6 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		infoPrefix:         opts.InfoPrefix,
 		ghost:              opts.Ghost,
 		separator:          nil,
-		spinner:            makeSpinner(opts.Unicode),
 		promptString:       opts.Prompt,
 		queryLen:           [2]int{0, 0},
 		layout:             opts.Layout,
@@ -1208,6 +1225,11 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		wait: waitState{searching: true}}
 	if opts.AcceptNth != nil {
 		t.acceptNth = opts.AcceptNth(t.delimiter)
+	}
+	if opts.Spinner == nil {
+		t.spinner, t.spinnerWidth = makeSpinner(opts.Unicode), 1
+	} else {
+		t.spinner, t.spinnerWidth = parseSpinner(*opts.Spinner)
 	}
 
 	baseTheme := opts.BaseTheme
@@ -3507,8 +3529,13 @@ func (t *Terminal) printInfoImpl() {
 			idx := (time.Now().UnixNano() % (duration * int64(len(t.spinner)))) / duration
 			t.window.CPrint(tui.ColSpinner, t.spinner[idx])
 		} else {
-			t.window.Print(" ") // Clear spinner
+			t.window.Print(strings.Repeat(" ", t.spinnerWidth)) // Clear spinner
 		}
+	}
+	// Space for the spinner and a margin column
+	spinnerLen := 0
+	if t.spinnerWidth > 0 {
+		spinnerLen = t.spinnerWidth + 1
 	}
 	printInfoPrefix := func() {
 		str := t.infoPrefix
@@ -3603,9 +3630,11 @@ func (t *Terminal) printInfoImpl() {
 		if !move(line+1, 0, separatorLen == 0) {
 			return
 		}
-		printSpinner()
-		t.window.Print(" ") // Margin
-		pos = 2
+		if spinnerLen > 0 {
+			printSpinner()
+			t.window.Print(" ") // Margin
+		}
+		pos = spinnerLen
 	case infoRight:
 		if !move(line+1, 0, false) {
 			return
@@ -3618,10 +3647,10 @@ func (t *Terminal) printInfoImpl() {
 	}
 
 	if t.infoStyle == infoRight {
+		spinning := t.reading && spinnerLen > 0
 		maxWidth := t.window.Width() - 1
-		if t.reading {
-			// Need space for spinner and a margin column
-			maxWidth -= 2
+		if spinning {
+			maxWidth -= spinnerLen
 		}
 		var fillLength int
 		if outputPrinter == nil {
@@ -3630,9 +3659,9 @@ func (t *Terminal) printInfoImpl() {
 		} else {
 			fillLength = t.window.Width() - outputLen - 2
 		}
-		if t.reading {
-			if fillLength >= 2 {
-				printSeparator(fillLength-2, true)
+		if spinning {
+			if fillLength >= spinnerLen {
+				printSeparator(fillLength-spinnerLen, true)
 			}
 			printSpinner()
 			t.window.Print(" ")
@@ -3653,16 +3682,16 @@ func (t *Terminal) printInfoImpl() {
 	if t.infoStyle == infoInlineRight {
 		if len(t.infoPrefix) == 0 {
 			move(line, pos, false)
-			newPos := max(pos, t.window.Width()-outputLen-3)
+			newPos := max(pos, t.window.Width()-outputLen-spinnerLen-1)
 			t.window.Print(strings.Repeat(" ", newPos-pos))
 			pos = newPos
-			if pos < t.window.Width() {
+			if spinnerLen > 0 && pos+t.spinnerWidth <= t.window.Width() {
 				printSpinner()
-				pos++
-			}
-			if pos < t.window.Width()-1 {
-				t.window.Print(" ")
-				pos++
+				pos += t.spinnerWidth
+				if pos < t.window.Width()-1 {
+					t.window.Print(" ")
+					pos++
+				}
 			}
 		} else {
 			move(line, pos, false)
@@ -3680,10 +3709,10 @@ func (t *Terminal) printInfoImpl() {
 	} else {
 		outputPrinter(t.window, maxWidth)
 	}
-	if t.infoStyle == infoInline && outputLen < maxWidth-1 && t.reading {
+	if t.infoStyle == infoInline && t.reading && spinnerLen > 0 && outputLen+t.spinnerWidth < maxWidth {
 		t.window.Print(" ")
 		printSpinner()
-		outputLen += 2
+		outputLen += spinnerLen
 	}
 
 	if t.infoStyle == infoInlineRight {

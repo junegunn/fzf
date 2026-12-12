@@ -142,6 +142,9 @@ Usage: fzf [options]
     --info=STYLE             Finder info style
                              [default|right|hidden|inline[-right][:PREFIX]]
     --info-command=COMMAND   Command to generate info line
+    --spinner=CHARS          Spinner animation frames, one character per frame
+                             (empty string to hide the spinner)
+    --no-spinner             Hide spinner (same as --spinner='')
     --separator=STR          Draw horizontal separator on info line using the string
                              (default: '─' or '-')
     --no-separator           Hide info line separator
@@ -666,6 +669,7 @@ type Options struct {
 	GapLine           *string
 	Ellipsis          *string
 	Scrollbar         *string
+	Spinner           *string
 	Margin            [4]sizeSpec
 	Padding           [4]sizeSpec
 	BorderShape       tui.BorderShape
@@ -3010,6 +3014,16 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 			opts.InfoCommand = ""
 		case "--no-info":
 			opts.InfoStyle = infoHidden
+		case "--spinner":
+			str, err := nextString("spinner characters required")
+			if err != nil {
+				return err
+			}
+			str = firstLine(str)
+			opts.Spinner = &str
+		case "--no-spinner":
+			noSpinner := ""
+			opts.Spinner = &noSpinner
 		case "--inline-info":
 			opts.InfoStyle = infoInline
 			opts.InfoPrefix = defaultInfoPrefix
@@ -3618,7 +3632,23 @@ func validateSign(sign string, signOptName string, maxWidth int) error {
 	return nil
 }
 
+func validateSpinner(spinner string) error {
+	gr := uniseg.NewGraphemes(spinner)
+	for gr.Next() {
+		if frame := string(gr.Runes()); uniseg.StringWidth(frame) == 0 {
+			return fmt.Errorf("invalid spinner character: %q", frame)
+		}
+	}
+	return nil
+}
+
 func validateOptions(opts *Options) error {
+	if opts.Spinner != nil {
+		if err := validateSpinner(*opts.Spinner); err != nil {
+			return err
+		}
+	}
+
 	if opts.Pointer != nil {
 		if err := validateSign(*opts.Pointer, "pointer", 2); err != nil {
 			return err
