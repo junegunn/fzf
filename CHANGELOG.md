@@ -10,6 +10,13 @@ CHANGELOG
 - [bash] Fixed CTRL-R showing the oldest history entry with an extra empty line and not removing it as a duplicate (#4962) (@GladTechInfo)
 - Fixed Kitty image preview showing nothing in a tmux popup when the image command is wrapped for tmux (#4972) (@jipeng6036-del)
 - Fixed `--preview-window follow` not scrolling to the end when the new preview command takes a while to print its first line
+- [fish] Improved CTRL-R and fixed known issues (@bitraid)
+    - History is no longer automatically merged on start - shell sessions maintain separate histories
+    - Automatic selection/transformation of command list prefix, according to terminal size/resize
+    - Fixed wrong or missing syntax highlighting colors for preview and reloaded list on some systems (#4964)
+    - Fixed an error when the value of `$fish_color_comment` starts with `#` (#4955)
+    - Fixed an error when the cursor is on the first line of a multiline command when CTRL-R is pressed (#4969)
+    - Fixed deleted history items remaining in memory until next invocation (or history merge) (#4967)
 - Security fixes
     - fzf-tmux uses `LINES` and `COLUMNS` only when they are numeric, and accepts a letter only for `-x` and `-y`
     - `install` builds in a private temporary `GOPATH`
@@ -18,13 +25,6 @@ CHANGELOG
     - `fzf-preview.sh` no longer reads a file name starting with `-` as an option
     - `--tmux` and fzf-tmux escape the current directory passed to tmux, which could run a command through tmux format expansion (GHSA-c5fc-fwm2-h5g6)
     - Reported by @manus-use, @manus-pi, @gosusnkr, and @w116tjb
-- [fish] Improved CTRL-R and fixed known issues (#4979) (@bitraid)
-    - History is no longer automatically merged on start - shell sessions maintain separate histories
-    - Automatic selection/transformation of command list prefix, according to terminal size/resize
-    - Fixed wrong or missing syntax highlighting colors for preview and reloaded list on some systems
-    - Fixed an error when the value of `$fish_color_comment` starts with `#`
-    - Fixed an error when the cursor is on the first line of a multiline command when CTRL-R is pressed
-    - Fixed deleted history items remaining in memory until next invocation (or history merge)
 
 0.75.0
 ------
