@@ -4,6 +4,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -216,6 +217,87 @@ func (r *LightRenderer) findOffset() (row int, col int) {
 	return parseOffset(r.queryTerminal([]termQuery{offsetQuery})[0])
 }
 
+// queryOffset asks the terminal for the cursor position while fzf is running,
+// and returns the row of our area. Called from the input loop. Everything else
+// read in the meantime is kept for it, in the original order.
+func (r *LightRenderer) queryOffset() (int, bool) {
+	// The terminal answers with the position at the point where it reads the
+	// query, so it must go out in between frames
+	r.outMutex.Lock()
+	y, x := r.flushedY, r.flushedX
+	fmt.Fprintf(r.ttyout, "\x1b[G\x1b[6n\x1b[%dG", x+1)
+	r.outMutex.Unlock()
+
+	buffer := []byte{}
+	defer func() {
+		r.buffer = append(r.buffer, buffer...)
+	}()
+	chunk := make([]byte, 1024)
+	deadline := time.Now().Add(queryTimeout)
+	for r.waitReadable(time.Until(deadline)) {
+		n := r.readAvailable(chunk)
+		// Readable but nothing to read. Not necessarily a hangup, so keep
+		// waiting until the deadline, without spinning.
+		if n <= 0 {
+			time.Sleep(escPollInterval * time.Millisecond)
+			continue
+		}
+		buffer = append(buffer, chunk[:n]...)
+		if loc := firstColumnOffsetRegexp.FindSubmatchIndex(buffer); loc != nil {
+			row := atoi(string(buffer[loc[2]:loc[3]]), 0) - 1 - y
+			buffer = append(buffer[:loc[0]:loc[0]], buffer[loc[1]:]...)
+			buffer = r.readRest(buffer, chunk)
+			return row, row >= 0
+		}
+	}
+	return 0, false
+}
+
+// readAvailable reads what has arrived without waiting for more. It checks
+// with select instead of relying on O_NONBLOCK, which another goroutine can
+// clear at any time, as os.File.Fd() puts the file back in blocking mode.
+func (r *LightRenderer) readAvailable(chunk []byte) int {
+	fd := r.fd()
+	var rfds unix.FdSet
+	if fd >= len(rfds.Bits)*unix.NFDBITS {
+		return 0
+	}
+	rfds.Set(fd)
+	var tv unix.Timeval
+	if n, err := unix.Select(fd+1, &rfds, nil, nil, &tv); err != nil || n == 0 {
+		return 0
+	}
+	n, _ := util.Read(fd, chunk)
+	return n
+}
+
+// readRest reads the input that has already arrived, and waits for the rest
+// of an escape sequence the read cut off, as getBytesInternal does, so that
+// the parser does not see a fragment of a key or a character
+func (r *LightRenderer) readRest(buffer []byte, chunk []byte) []byte {
+	for len(buffer) < maxInputBuffer {
+		if n := r.readAvailable(chunk); n > 0 {
+			buffer = append(buffer, chunk[:n]...)
+			continue
+		}
+		var wait int
+		if len(buffer) > 0 && buffer[len(buffer)-1] == Esc.Byte() {
+			wait = r.escDelay
+		} else if incompleteEscape(buffer) {
+			wait = max(r.escDelay, defaultEscDelay)
+		}
+		if wait == 0 || !r.waitReadable(time.Duration(wait)*time.Millisecond) {
+			break
+		}
+		n := r.readAvailable(chunk)
+		if n <= 0 {
+			break
+		}
+		buffer = append(buffer, chunk[:n]...)
+	}
+	return buffer
+}
+
 func (r *LightRenderer) getch(cancellable bool, nonblock bool) (int, getCharResult) {
 	fd := r.fd()
 	getter := func() (int, getCharResult) {
@@ -273,6 +355,11 @@ func (r *LightRenderer) getch(cancellable bool, nonblock bool) (int, getCharResu
 			return getter()
 		}
 	}
+}
+
+// rawSize is the size of the terminal, for checking if it has changed
+func (r *LightRenderer) rawSize() TermSize {
+	return r.Size()
 }
 
 func (r *LightRenderer) Size() TermSize {

@@ -6484,6 +6484,22 @@ func (t *Terminal) Loop() error {
 					}
 				}
 			}()
+
+			// The suspend action queues reqReinit right after SIGTSTP, so it
+			// can be handled before the process actually stops. The shell
+			// then takes the terminal back, and nothing sets it up again.
+			contChan := make(chan os.Signal, 1)
+			notifyOnCont(ctx, contChan)
+			go func() {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-contChan:
+						t.reqBox.Set(reqReinit, nil)
+					}
+				}
+			}()
 		}
 
 		t.mutex.Lock()

@@ -194,3 +194,276 @@ func TestSecondChanceReadError(t *testing.T) {
 		t.Errorf("got %s, want Fatal", ev.Type.String())
 	}
 }
+
+// keepCallingFd calls f.Fd() in a loop, as the render loop does on every
+// redraw, until the returned function is called
+func keepCallingFd(f *os.File) func() {
+	stop := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				f.Fd()
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-stopped
+	}
+}
+
+// A terminal that sends `typed` before the mouse event is parsed, then answers
+// a cursor position query with `answers`, sent apart in time. Returns
+// everything fzf wrote.
+func answeringTerminal(t *testing.T, typed string, answers ...string) (*LightRenderer, func() string) {
+	return answeringTerminalWith(t, typed, nil, answers...)
+}
+
+// answeringTerminal that calls onQuery when it receives the query, before it
+// answers
+func answeringTerminalWith(t *testing.T, typed string, onQuery func(*LightRenderer), answers ...string) (*LightRenderer, func() string) {
+	t.Helper()
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inW.WriteString(typed); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { inR.Close(); inW.Close() })
+
+	r := &LightRenderer{ttyin: inR, ttyout: outW, escDelay: defaultEscDelay, offsetStale: true,
+		maxHeightFunc: func(h int) int { return h }}
+	r.mouse.Store(true)
+	var sb strings.Builder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 4096)
+		for {
+			n, err := outR.Read(buf)
+			sb.Write(buf[:n])
+			if n > 0 && strings.Contains(string(buf[:n]), "\x1b[6n") {
+				if onQuery != nil {
+					onQuery(r)
+				}
+				for i, answer := range answers {
+					if i > 0 {
+						time.Sleep(defaultEscDelay / 2 * time.Millisecond)
+					}
+					inW.WriteString(answer)
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	written := func() string {
+		outW.Close()
+		<-done
+		return sb.String()
+	}
+	return r, written
+}
+
+func expectEvents(t *testing.T, r *LightRenderer, want []Event) {
+	t.Helper()
+	for i, w := range want {
+		ev := r.GetChar(false)
+		if ev.Type != w.Type || ev.Char != w.Char {
+			t.Fatalf("event %d: got %s %q, want %s %q", i, ev.Type.String(), ev.Char, w.Type.String(), w.Char)
+		}
+		if w.MouseEvent != nil && ev.MouseEvent.Y != w.MouseEvent.Y {
+			t.Fatalf("event %d: got row %d, want %d", i, ev.MouseEvent.Y, w.MouseEvent.Y)
+		}
+	}
+}
+
+// Input that arrives while waiting for the reply is handled after the mouse
+// event, in the original order. A modified F3 key is not taken for the reply.
+func TestMouseOffsetRequery(t *testing.T) {
+	press := "\x1b[<0;3;28M"
+	r, written := answeringTerminal(t, press+"a", "b\x1b[1;2Rc\x1b[20;1Rd")
+	r.yoffset = 24
+	r.flushedY, r.flushedX = 2, 5
+
+	expectEvents(t, r, []Event{
+		{Type: Mouse, MouseEvent: &MouseEvent{Y: 27 - (20 - 1 - 2)}},
+		{Type: Rune, Char: 'a'},
+		{Type: Rune, Char: 'b'},
+		{Type: Invalid}, // \e[1;2R, as before
+		{Type: Rune, Char: 'c'},
+		{Type: Rune, Char: 'd'},
+	})
+	if r.offsetStale || !r.mouse.Load() {
+		t.Errorf("stale=%v mouse=%v", r.offsetStale, r.mouse.Load())
+	}
+
+	// No more queries once the offset is up to date
+	r.buffer = append(r.buffer, press...)
+	expectEvents(t, r, []Event{{Type: Mouse, MouseEvent: &MouseEvent{Y: 10}}})
+	output := written()
+	if strings.Count(output, "\x1b[6n") != 1 || !strings.Contains(output, "\x1b[G\x1b[6n\x1b[6G") {
+		t.Errorf("unexpected output: %q", output)
+	}
+}
+
+// Without a reply, the mouse event is dropped and mouse input is disabled,
+// but the keys typed in the meantime are kept.
+func TestMouseOffsetNoReply(t *testing.T) {
+	r, written := answeringTerminal(t, "\x1b[<0;3;28Mx")
+	expectEvents(t, r, []Event{{Type: Invalid}, {Type: Rune, Char: 'x'}})
+	if r.mouse.Load() {
+		t.Error("mouse input not disabled")
+	}
+	if output := written(); !strings.Contains(output, "\x1b[?1000l") {
+		t.Errorf("mouse modes not disabled: %q", output)
+	}
+}
+
+// No query once the terminal is handed over to another program
+func TestMouseOffsetHandedOver(t *testing.T) {
+	r, written := answeringTerminal(t, "\x1b[<0;3;28Mx", "\x1b[20;1R")
+	r.handedOver = true
+	expectEvents(t, r, []Event{{Type: Invalid}, {Type: Rune, Char: 'x'}})
+	if output := written(); strings.Contains(output, "\x1b[6n") {
+		t.Errorf("unexpected query: %q", output)
+	}
+}
+
+// The offset is always zero in fullscreen mode
+func TestMouseOffsetFullscreen(t *testing.T) {
+	r, written := answeringTerminal(t, "\x1b[<0;3;28M")
+	r.fullscreen = true
+	expectEvents(t, r, []Event{{Type: Mouse, MouseEvent: &MouseEvent{Y: 27}}})
+	if output := written(); strings.Contains(output, "\x1b[6n") {
+		t.Errorf("unexpected query: %q", output)
+	}
+}
+
+// The query must end by the deadline when the terminal hangs up, instead of
+// reading EOF as input forever
+func TestMouseOffsetEOF(t *testing.T) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { inR.Close(); outR.Close(); outW.Close() })
+	inW.WriteString("\x1b[<0;3;28M")
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := outR.Read(buf)
+			if strings.Contains(string(buf[:n]), "\x1b[6n") || err != nil {
+				inW.Close()
+				return
+			}
+		}
+	}()
+
+	r := &LightRenderer{ttyin: inR, ttyout: outW, escDelay: defaultEscDelay, offsetStale: true}
+	r.mouse.Store(true)
+	done := make(chan Event, 1)
+	go func() { done <- r.GetChar(false) }()
+	select {
+	case ev := <-done:
+		if ev.Type != Invalid {
+			t.Errorf("got %s, want Invalid", ev.Type.String())
+		}
+	case <-time.After(2 * queryTimeout):
+		t.Fatal("query did not end after EOF")
+	}
+}
+
+// A key sequence cut off right after the reply must not reach the parser
+// before the rest of it arrives
+func TestMouseOffsetSplitKeyAfterReply(t *testing.T) {
+	r, written := answeringTerminal(t, "\x1b[<0;3;28M", "\x1b[20;1R\x1b", "[A")
+	r.flushedY = 2
+	expectEvents(t, r, []Event{{Type: Mouse, MouseEvent: &MouseEvent{Y: 10}}, {Type: Up}})
+	written()
+}
+
+// CTRL-SPACE right before the reply is input, not part of the reply
+func TestMouseOffsetCtrlSpaceBeforeReply(t *testing.T) {
+	r, written := answeringTerminal(t, "\x1b[<0;3;28M", "a\x00\x1b[20;1Rb")
+	r.flushedY = 2
+	expectEvents(t, r, []Event{
+		{Type: Mouse, MouseEvent: &MouseEvent{Y: 10}},
+		{Type: Rune, Char: 'a'},
+		{Type: CtrlSpace},
+		{Type: Rune, Char: 'b'},
+	})
+	written()
+}
+
+// A full redraw marks the offset stale even if the size is unchanged
+func TestMouseOffsetStaleOnRefresh(t *testing.T) {
+	r, written := answeringTerminal(t, "")
+	r.offsetStale = false
+	r.Refresh()
+	if !r.offsetStale {
+		t.Error("offset not marked stale")
+	}
+	written()
+}
+
+// A redraw during the round trip keeps the offset stale, as the content may
+// have moved after the terminal answered
+func TestMouseOffsetRedrawDuringQuery(t *testing.T) {
+	r, written := answeringTerminalWith(t, "\x1b[<0;3;28M", (*LightRenderer).Refresh, "\x1b[20;1R")
+	expectEvents(t, r, []Event{{Type: Mouse, MouseEvent: &MouseEvent{Y: 8}}})
+	if !r.offsetStale {
+		t.Error("offset no longer stale")
+	}
+	written()
+}
+
+// Input after the reply that the read cut off is read before parsing, so that
+// a character is not split at the end of a read
+func TestMouseOffsetReadAllAfterReply(t *testing.T) {
+	reply := "\x1b[20;1R"
+	filler := strings.Repeat("a", 1024-len(reply)-1)
+	r, written := answeringTerminal(t, "\x1b[<0;3;28M", reply+filler+"é")
+	expectEvents(t, r, []Event{{Type: Mouse, MouseEvent: &MouseEvent{Y: 8}}})
+	for range filler {
+		expectEvents(t, r, []Event{{Type: Rune, Char: 'a'}})
+	}
+	expectEvents(t, r, []Event{{Type: Rune, Char: 'é'}})
+	written()
+}
+
+// Another goroutine can put the file in blocking mode at any time by calling
+// Fd(), as the render loop does on every redraw. Reading what has arrived
+// must not wait for more input then.
+func TestMouseOffsetFdFromOtherGoroutine(t *testing.T) {
+	r, written := answeringTerminalWith(t, "\x1b[<0;3;28M", func(r *LightRenderer) {
+		t.Cleanup(keepCallingFd(r.ttyin))
+	}, "\x1b[20;1R")
+	done := make(chan Event, 1)
+	go func() { done <- r.GetChar(false) }()
+	select {
+	case ev := <-done:
+		if ev.Type != Mouse {
+			t.Errorf("got %s, want Mouse", ev.Type.String())
+		}
+	case <-time.After(2 * queryTimeout):
+		t.Fatal("blocked reading after the reply")
+	}
+	written()
+}

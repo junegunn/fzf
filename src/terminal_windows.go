@@ -57,6 +57,10 @@ func notifyOnResize(ctx context.Context, resizeChan chan<- os.Signal) {
 	}()
 }
 
+func notifyOnCont(ctx context.Context, contChan chan<- os.Signal) {
+	// NOOP
+}
+
 func notifyStop(p *os.Process) {
 	// NOOP
 }

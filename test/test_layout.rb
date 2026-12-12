@@ -174,6 +174,39 @@ class TestLayout < TestInteractive
     tmux.until { assert_block(before, it) }
   end
 
+  def test_height_mouse_after_resize
+    assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '80', '-y', '40')
+    # Start near the bottom so that shrinking the window moves fzf up
+    tmux.send_keys "printf '\\033[H\\033[2J'; seq 34; seq 100 | #{fzf('--height=40%')}", :Enter
+    tmux.until { |lines| assert_includes lines, '  14' }
+
+    assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '80', '-y', '35')
+    lines = tmux.until do |lines|
+      assert_includes lines, '  12'
+      refute_includes lines, '  14'
+    end
+    tmux.click(3, lines.index('  4') + 1)
+    tmux.until { |lines| assert_includes lines, '> 4' }
+    tmux.send_keys :Enter
+    assert_equal '4', fzf_output
+  end
+
+  def test_height_mouse_after_suspend
+    tmux.send_keys "seq 100 | #{fzf('--height=40%')}", :Enter
+    tmux.until { |lines| assert_includes lines, '  4' }
+    tmux.send_keys 'C-z'
+    tmux.until { |lines| refute_includes lines, '  4' }
+    # The shell prints lines while fzf is stopped, which moves fzf down
+    tmux.send_keys 'fg', :Enter
+    tmux.until { |lines| assert_includes lines, '  4' }
+    # Not joining wrapped lines, as fzf draws over the command line printed by fg
+    rows = IO.popen(%W[tmux capture-pane -p -t #{tmux.win}], &:readlines)
+    tmux.click(3, rows.index { it.rstrip == '  4' } + 1)
+    tmux.until { |lines| assert_includes lines, '> 4' }
+    tmux.send_keys :Enter
+    assert_equal '4', fzf_output
+  end
+
   def test_height_range_fit
     tmux.send_keys 'seq 3 | fzf --height ~100% --info=inline --border rounded', :Enter
     expected = <<~OUTPUT

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -33,6 +34,10 @@ const DefaultTtyDevice string = "/dev/tty"
 
 var offsetRegexp = regexp.MustCompile("\x00?\x1b\\[([0-9]+);([0-9]+)R")
 var offsetRegexpBegin = regexp.MustCompile("^\x1b\\[[0-9]+;[0-9]+R")
+
+// Reply to a cursor position query sent with the cursor on the first column.
+// A modified F3 key (\e[1;{mod}R) has a modifier of 2 or more in that place.
+var firstColumnOffsetRegexp = regexp.MustCompile("\x1b\\[([0-9]+);1R")
 
 // DECRPM reply to the DECRQM query for bracketed paste mode. Ps is 1 or 3 when
 // the mode was already set, 2 or 4 when reset, 0 when the terminal does not
@@ -150,19 +155,24 @@ func (r *LightRenderer) flush() {
 			raw += "\x1b[?25h"
 		}
 		raw += "\x1b[?7h\x1b[?2026l"
-		r.flushRaw(raw)
+		r.outMutex.Lock()
+		fmt.Fprint(r.ttyout, raw)
+		r.flushedY, r.flushedX = r.y, r.x
+		r.outMutex.Unlock()
 		r.queued.Reset()
 	}
 }
 
 func (r *LightRenderer) flushRaw(sequence string) {
+	r.outMutex.Lock()
 	fmt.Fprint(r.ttyout, sequence)
+	r.outMutex.Unlock()
 }
 
 // Light renderer
 type LightRenderer struct {
 	theme         *ColorTheme
-	mouse         bool
+	mouse         atomic.Bool // Cleared by the input loop when a query times out
 	forceBlack    bool
 	clearOnExit   bool
 	prevDownTime  time.Time
@@ -187,6 +197,25 @@ type LightRenderer struct {
 	maxHeightFunc func(int) int
 	showCursor    bool
 	mutex         sync.Mutex
+
+	// The input loop writes a cursor position query in between frames. It
+	// must know where the last frame left the cursor.
+	outMutex           sync.Mutex
+	flushedY, flushedX int
+
+	// The screen content, and our area with it, can move on resize or while
+	// fzf is stopped. yoffset is then checked again on the next mouse event.
+	// Not guarded by mutex, which the Windows input reader holds while it
+	// waits for GetChar to make room in the channel.
+	offsetMutex sync.Mutex
+	offsetSize  TermSize // Terminal size when yoffset was obtained
+	offsetStale bool
+	offsetGen   int // Incremented whenever the offset is marked stale
+
+	// Held while waiting for the reply, so that the terminal is not handed
+	// over to another program before the reply arrives
+	queryMutex sync.Mutex
+	handedOver bool
 
 	// Whether bracketed paste was already on before we enabled it. Nil when
 	// the terminal did not answer the query.
@@ -226,7 +255,6 @@ func NewLightRenderer(ttyDefault string, ttyin *os.File, theme *ColorTheme, forc
 	r := LightRenderer{
 		theme:         theme,
 		forceBlack:    forceBlack,
-		mouse:         mouse,
 		clearOnExit:   clearOnExit,
 		ttyin:         ttyin,
 		ttyout:        out,
@@ -236,6 +264,7 @@ func NewLightRenderer(ttyDefault string, ttyin *os.File, theme *ColorTheme, forc
 		upOneLine:     false,
 		maxHeightFunc: maxHeightFunc,
 		showCursor:    true}
+	r.mouse.Store(mouse)
 	return &r, nil
 }
 
@@ -271,7 +300,7 @@ func (r *LightRenderer) Init() error {
 	r.pasteWasSet = pasteWasSet
 
 	if !r.fullscreen {
-		r.mouse = r.mouse && y >= 0
+		r.mouse.Store(r.mouse.Load() && y >= 0)
 		// When --no-clear is used for repetitive relaunching, there is a small
 		// time frame between fzf processes where the user keystrokes are not
 		// captured by either of fzf process which can cause x offset to be
@@ -301,8 +330,9 @@ func (r *LightRenderer) Init() error {
 	if !r.clearOnExit && !r.fullscreen {
 		r.stderr("\x1b7") // DECSC: save cursor position
 	}
-	if !r.fullscreen && r.mouse {
+	if !r.fullscreen && r.mouse.Load() {
 		r.yoffset, _ = r.findOffset()
+		r.offsetSize = r.rawSize()
 	}
 	return nil
 }
@@ -1180,7 +1210,7 @@ func (r *LightRenderer) parseEscSequence(sz *int) Event {
 // https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking
 func (r *LightRenderer) mouseSequence(sz *int) Event {
 	// "\e[<0;0;0M"
-	if len(r.buffer) < 9 || !r.mouse {
+	if len(r.buffer) < 9 || !r.mouse.Load() {
 		return Event{Invalid, 0, nil}
 	}
 
@@ -1199,11 +1229,17 @@ func (r *LightRenderer) mouseSequence(sz *int) Event {
 
 	t := atoi(elems[0], -1)
 	x := atoi(elems[1], -1) - 1
-	y := atoi(elems[2], -1) - 1 - r.yoffset
+	y := atoi(elems[2], -1) - 1
 	if t < 0 || x < 0 {
 		return Event{Invalid, 0, nil}
 	}
 	*sz += end + 1
+	if !r.checkOffset() {
+		return Event{Invalid, 0, nil}
+	}
+	r.offsetMutex.Lock()
+	y -= r.yoffset
+	r.offsetMutex.Unlock()
 
 	down := rest[end] == 'M'
 
@@ -1265,7 +1301,63 @@ func (r *LightRenderer) rmcup() {
 	r.flushRaw("\x1b[?1049l")
 }
 
+// checkOffset asks the terminal for the cursor position again if yoffset may
+// be stale. The mouse event waits for the reply, and so does any input that
+// arrives in the meantime, so that the input is handled in the original order.
+// Returns false when the mouse event should be ignored.
+func (r *LightRenderer) checkOffset() bool {
+	if r.fullscreen {
+		return true
+	}
+	size := r.rawSize()
+	r.offsetMutex.Lock()
+	stale := r.offsetStale || size.Lines != r.offsetSize.Lines || size.Columns != r.offsetSize.Columns
+	gen := r.offsetGen
+	r.offsetMutex.Unlock()
+	if !stale {
+		return true
+	}
+
+	r.queryMutex.Lock()
+	defer r.queryMutex.Unlock()
+	if r.handedOver {
+		return false
+	}
+	row, ok := r.queryOffset()
+	if !ok {
+		// No reply. Disable mouse input instead of using a stale offset.
+		r.flushRaw("\x1b[?1000l\x1b[?1002l\x1b[?1006l")
+		r.mouse.Store(false)
+		return false
+	}
+	r.offsetMutex.Lock()
+	r.yoffset = row
+	// Still stale if the terminal was resized or redrawn during the round
+	// trip, as the content may have moved after the reply
+	if after := r.rawSize(); gen == r.offsetGen && after.Lines == size.Lines && after.Columns == size.Columns {
+		r.offsetSize = size
+		r.offsetStale = false
+	}
+	r.offsetMutex.Unlock()
+	return true
+}
+
+// invalidateOffset marks the offset stale. The caller holds offsetMutex.
+func (r *LightRenderer) invalidateOffset() {
+	r.offsetStale = true
+	r.offsetGen++
+}
+
+// handOver waits for a pending cursor position report, so that it does not
+// reach the program that uses the terminal next
+func (r *LightRenderer) handOver(handedOver bool) {
+	r.queryMutex.Lock()
+	r.handedOver = handedOver
+	r.queryMutex.Unlock()
+}
+
 func (r *LightRenderer) Pause(clear bool) {
+	r.handOver(true)
 	r.disableModes()
 	r.restoreTerminal()
 	if clear {
@@ -1280,7 +1372,7 @@ func (r *LightRenderer) Pause(clear bool) {
 }
 
 func (r *LightRenderer) enableModes() {
-	if r.mouse {
+	if r.mouse.Load() {
 		r.csi("?1000h")
 		r.csi("?1002h")
 		r.csi("?1006h")
@@ -1289,7 +1381,7 @@ func (r *LightRenderer) enableModes() {
 }
 
 func (r *LightRenderer) disableMouse() {
-	if r.mouse {
+	if r.mouse.Load() {
 		r.csi("?1000l")
 		r.csi("?1002l")
 		r.csi("?1006l")
@@ -1311,6 +1403,7 @@ func (r *LightRenderer) disableModes() {
 }
 
 func (r *LightRenderer) Resume(clear bool, sigcont bool) {
+	r.handOver(false)
 	r.setupTerminal()
 	// The programs that ran in the meantime may have left the terminal in an
 	// arbitrary SGR state
@@ -1323,12 +1416,15 @@ func (r *LightRenderer) Resume(clear bool, sigcont bool) {
 		}
 		r.enableModes()
 		r.flush()
-	} else if sigcont && !r.fullscreen && r.mouse {
+	} else if sigcont && !r.fullscreen {
 		// NOTE: SIGCONT (Coming back from CTRL-Z):
-		// It's highly likely that the offset we obtained at the beginning is
-		// no longer correct, so we simply disable mouse input.
-		r.disableMouse()
-		r.mouse = false
+		// The shell has likely printed lines while we were stopped, so the
+		// offset we obtained at the beginning is no longer correct
+		r.offsetMutex.Lock()
+		r.invalidateOffset()
+		r.offsetMutex.Unlock()
+		r.enableModes()
+		r.flush()
 	}
 }
 
@@ -1355,9 +1451,18 @@ func (r *LightRenderer) RefreshWindows(windows []Window) {
 
 func (r *LightRenderer) Refresh() {
 	r.updateTerminalSize()
+	if !r.fullscreen && r.mouse.Load() {
+		// Called on resize, among other full redraws. Resize notifications
+		// can be coalesced, so the size may be back to what it was while the
+		// screen content has moved.
+		r.offsetMutex.Lock()
+		r.invalidateOffset()
+		r.offsetMutex.Unlock()
+	}
 }
 
 func (r *LightRenderer) Close() {
+	r.handOver(true)
 	if r.clearOnExit {
 		if r.fullscreen {
 			r.rmcup()
@@ -1384,6 +1489,8 @@ func (r *LightRenderer) Close() {
 }
 
 func (r *LightRenderer) Top() int {
+	r.offsetMutex.Lock()
+	defer r.offsetMutex.Unlock()
 	return r.yoffset
 }
 
