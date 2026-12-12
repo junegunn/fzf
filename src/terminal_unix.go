@@ -19,6 +19,14 @@ func notifyOnResize(ctx context.Context, resizeChan chan<- os.Signal) {
 	}()
 }
 
+func notifyOnCont(ctx context.Context, contChan chan<- os.Signal) {
+	signal.Notify(contChan, syscall.SIGCONT)
+	go func() {
+		<-ctx.Done()
+		signal.Stop(contChan)
+	}()
+}
+
 func notifyStop(p *os.Process) {
 	pid := p.Pid
 	pgid, err := unix.Getpgid(pid)
