@@ -541,3 +541,37 @@ func TestGetCharFdFromOtherGoroutine(t *testing.T) {
 		}
 	}
 }
+
+// Pausing in the middle of a frame, as a slow --info-command does, sends the
+// mode sequences but not the part of the frame queued so far
+func TestPauseKeepsQueuedFrame(t *testing.T) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { inR.Close(); inW.Close() })
+	out, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { out.Close() })
+	written := func() string {
+		data, err := os.ReadFile(out.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	r := &LightRenderer{ttyin: inR, ttyout: out, origState: &term.State{}}
+	r.mouse.Store(true)
+	r.queued.WriteString("frame")
+	r.Pause(false)
+	if output := written(); strings.Contains(output, "frame") || !strings.Contains(output, "\x1b[?1000l") {
+		t.Errorf("after Pause: %q", output)
+	}
+	r.Resume(false, false)
+	if output := written(); !strings.Contains(output, "frame\x1b[?1000h") {
+		t.Errorf("after Resume: %q", output)
+	}
+}

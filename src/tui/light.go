@@ -1371,6 +1371,10 @@ func (r *LightRenderer) handOver(handedOver bool) {
 
 func (r *LightRenderer) Pause(clear bool) {
 	r.handOver(true)
+	// A slow --info-command pauses in the middle of a frame. The part queued
+	// so far goes out after Resume.
+	frame := r.queued.String()
+	r.queued.Reset()
 	r.disableModes()
 	r.restoreTerminal()
 	if clear {
@@ -1380,8 +1384,11 @@ func (r *LightRenderer) Pause(clear bool) {
 			r.smcup()
 			r.csi("H")
 		}
-		r.flush()
 	}
+	// Not left for the next frame, which would disable the modes again
+	// after Resume
+	r.flush()
+	r.queued.WriteString(frame)
 }
 
 func (r *LightRenderer) enableModes() {
@@ -1426,8 +1433,6 @@ func (r *LightRenderer) Resume(clear bool, sigcont bool) {
 		} else {
 			r.rmcup()
 		}
-		r.enableModes()
-		r.flush()
 	} else if sigcont && !r.fullscreen {
 		// NOTE: SIGCONT (Coming back from CTRL-Z):
 		// The shell has likely printed lines while we were stopped, so the
@@ -1435,9 +1440,9 @@ func (r *LightRenderer) Resume(clear bool, sigcont bool) {
 		r.offsetMutex.Lock()
 		r.invalidateOffset()
 		r.offsetMutex.Unlock()
-		r.enableModes()
-		r.flush()
 	}
+	r.enableModes()
+	r.flush()
 	// Not before the offset is marked stale and the terminal is set up
 	r.handOver(false)
 }
