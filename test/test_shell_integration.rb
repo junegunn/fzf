@@ -7,12 +7,14 @@ module TestShell
   attr_reader :tmux
 
   def setup
+    super
     @tmux = Tmux.new(shell)
     tmux.prepare
   end
 
   def teardown
-    @tmux.kill
+    super
+    @tmux&.kill
   end
 
   def set_var(name, val)
@@ -1208,10 +1210,6 @@ end
 
 class TestNushell < TestBase
   include TestShell
-
-  def teardown
-    @tmux&.kill
-  end
 
   def shell
     :nushell
