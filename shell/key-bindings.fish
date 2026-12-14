@@ -55,16 +55,16 @@ function fzf_key_bindings
     set -l -- match_regex '(?<fzf_query>[\\s\\S]*?(?=\\n?$)$)'
     set -l -- prefix_regex '^-[^\\s=]+=|^-(?!-)\\S'
 
-    # Don't use an option prefix after a standalone "--" token.
-    # Prefer -xpc once Fish 4.0 is required; -o still supports Fish 3.4.
-    not commandline -opc | string match -q -- --
-    and set -- match_regex "(?<prefix>$prefix_regex)?$match_regex"
-
-    # Set $prefix and expanded $fzf_query with preserved trailing newlines.
+    # Set $prefix (unless after a standalone "--" token) and expanded
+    # $fzf_query with preserved trailing newlines.
     if string match -qr -- '^\\d\\d+|^[4-9]' $version
       # fish v4.0.0 and newer
+      commandline -xpc | string match -q -- --
+      or set -- match_regex "(?<prefix>$prefix_regex)?$match_regex"
       string match -q -r -- $match_regex (commandline --current-token --tokens-expanded | string collect -N)
     else
+      commandline -opc | string match -q -- --
+      or set -- match_regex "(?<prefix>$prefix_regex)?$match_regex"
       string match -q -r -- $match_regex (commandline --current-token --tokenize | string collect -N)
       eval set -- fzf_query (string escape -n -- $fzf_query | string replace -r -a '^\\\\(?=~)|\\\\(?=\\$\\w)' '')
     end
