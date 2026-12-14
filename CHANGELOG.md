@@ -1,7 +1,7 @@
 CHANGELOG
 =========
 
-0.75.1
+0.76.0
 ------
 - Added `toggle-zoom` action to switch between the `--height` area and full screen (#4983)
     - Bound to `alt-z` by default
@@ -55,7 +55,7 @@ CHANGELOG
     - `--tmux` proxy mode no longer splits the `become` command on a NUL character
     - Hyperlinks with control characters, and image sequences in the preview with control characters, are ignored
     - `fzf-preview.sh` no longer reads a file name starting with `-` as an option
-    - `--tmux` and fzf-tmux escape the current directory passed to tmux, which could run a command through tmux format expansion (GHSA-c5fc-fwm2-h5g6)
+    - `--tmux` and fzf-tmux escape the current directory passed to tmux, which could run a command through tmux format expansion
     - Placeholders are quoted for Nushell when it is the child shell, so a single quote in an item no longer ends the quoted string
     - Reported by @manus-use, @manus-pi, @gosusnkr, @w116tjb, and @rix4uni
 
