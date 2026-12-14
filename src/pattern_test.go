@@ -201,6 +201,85 @@ func TestCacheable(t *testing.T) {
 	test(false, "foo !bar", "foo", false)
 }
 
+func TestNormalizationForms(t *testing.T) {
+	nfc := "\u00fcber"  // über
+	nfd := "u\u0308ber" // über
+	items := []string{nfc, nfd, "uber"}
+
+	matches := func(normalize bool, fuzzy bool, extended bool, query string) []string {
+		pattern := buildPattern(fuzzy, algo.FuzzyMatchV2, extended, CaseSmart, normalize, true, false, true,
+			[]Range{}, Delimiter{}, []rune(query))
+		found := []string{}
+		for _, str := range items {
+			item := Item{text: util.ToChars([]byte(str))}
+			if match, _, _ := pattern.MatchItem(&item, false, slab); match.item != nil {
+				found = append(found, str)
+			}
+		}
+		return found
+	}
+
+	for _, fuzzy := range []bool{true, false} {
+		for _, extended := range []bool{true, false} {
+			for _, query := range []string{nfc, nfd} {
+				if found := matches(true, fuzzy, extended, query); !reflect.DeepEqual(found, []string{nfc, nfd}) {
+					t.Errorf("%q (fuzzy: %v, extended: %v): %q", query, fuzzy, extended, found)
+				}
+				if found := matches(false, fuzzy, extended, query); !reflect.DeepEqual(found, []string{query}) {
+					t.Errorf("%q (literal, fuzzy: %v, extended: %v): %q", query, fuzzy, extended, found)
+				}
+			}
+		}
+	}
+
+	for _, query := range []string{"'" + nfc, "^" + nfd, nfc + "$", "xyz | " + nfd} {
+		if found := matches(true, true, true, query); !reflect.DeepEqual(found, []string{nfc, nfd}) {
+			t.Errorf("%q: %q", query, found)
+		}
+	}
+	// Not converted to NFC, which would be U+00C5
+	angstrom := "\u212b"
+	items = append(items, angstrom)
+	for _, extended := range []bool{true, false} {
+		if found := matches(true, true, extended, angstrom); !reflect.DeepEqual(found, []string{angstrom}) {
+			t.Errorf("%q (extended: %v): %q", angstrom, extended, found)
+		}
+	}
+
+	for _, query := range []string{"!" + nfc, "!" + nfd} {
+		if found := matches(true, true, true, query); !reflect.DeepEqual(found, []string{"uber", angstrom}) {
+			t.Errorf("%q: %q", query, found)
+		}
+	}
+}
+
+func TestNormalizationFormsCache(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"\u00fcber", "u\u0308ber"},                              // über
+		{"\ud55c\uae00", "\u1112\u1161\u11ab\u1100\u1173\u11af"}, // 한글
+	} {
+		chunk := &Chunk{count: chunkSize}
+		for i := range chunkSize {
+			chunk.items[i] = Item{text: util.ToChars([]byte(pair[i%2]))}
+		}
+
+		// Type an NFD query one rune at a time. Cached results of a partial
+		// query must not exclude the NFC candidates from the full query.
+		cache := NewChunkCache()
+		runes := []rune(pair[1])
+		var matches []Result
+		for i := 1; i <= len(runes); i++ {
+			pattern := BuildPattern(cache, make(map[string]*Pattern),
+				true, algo.FuzzyMatchV2, true, CaseSmart, true, true,
+				false, true, []Range{}, Delimiter{}, revision{}, runes[:i], nil, 0)
+			matches = pattern.Match(chunk, slab)
+		}
+		if len(matches) != chunkSize {
+			t.Errorf("%q: %d matches", pair[1], len(matches))
+		}
+	}
+}
+
 func buildChunks(numChunks int) []*Chunk {
 	chunks := make([]*Chunk, numChunks)
 	words := []string{

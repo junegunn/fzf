@@ -61,7 +61,10 @@ default, but it becomes case-sensitive if the query contains any uppercase
 letters.
 .TP
 .B "\-\-literal"
-Do not normalize latin script letters for matching.
+Do not normalize latin script letters for matching. By default, a query term
+that contains a precomposed character, such as \(:u or a Hangul syllable, also
+matches its decomposed form (NFD), and the other way around. A candidate that
+mixes both forms within the matched text may not match.
 .TP
 .BI "\-\-scheme=" SCHEME
 Choose scoring scheme tailored for different types of input.

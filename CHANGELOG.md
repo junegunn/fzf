@@ -14,6 +14,10 @@ CHANGELOG
     # Hide the spinner and use its space for the info
     fzf --bind 'start:reload:sleep 10' --no-spinner
     ```
+- A query term with a precomposed character, such as `ü` or a Hangul syllable, now also matches its decomposed form (NFD), and the other way around (#3212)
+    - Candidates that mix both forms within the matched text may not match
+    - Ranking between NFC and NFD candidates may not be equal
+    - `--literal` disables it
 - Fixed `--info inline-right:PREFIX` leaving part of the previous output when the info gets shorter (#4953)
 - Fixed a one-line picker overwriting the line above it, e.g. `--height=~50%` with inline info and empty input (#4958) (@nhooyr)
 - [vim] Fixed the popup window being cropped on Windows when the first redraw after starting the terminal is delayed (#4957) (@FanXiangTM)

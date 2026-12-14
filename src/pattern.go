@@ -7,6 +7,7 @@ import (
 
 	"github.com/junegunn/fzf/src/algo"
 	"github.com/junegunn/fzf/src/util"
+	"golang.org/x/text/unicode/norm"
 )
 
 // fuzzy
@@ -33,6 +34,7 @@ type term struct {
 	typ           termType
 	inv           bool
 	text          []rune
+	alt           []rune // NFD form of text if different
 	caseSensitive bool
 	normalize     bool
 }
@@ -54,6 +56,7 @@ type Pattern struct {
 	forward       bool
 	withPos       bool
 	text          []rune
+	alt           []rune // NFD form of text if different
 	termSets      []termSet
 	sortable      bool
 	cacheable     bool
@@ -99,6 +102,7 @@ func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy boo
 	caseSensitive := true
 	sortable := true
 	termSets := []termSet{}
+	var alt []rune
 
 	if extended {
 		termSets = parseTerms(fuzzy, caseMode, normalize, asString)
@@ -122,6 +126,10 @@ func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy boo
 			}
 		}
 	} else {
+		var normalizeAlt bool
+		if normalize {
+			asString, normalizeAlt = toNFC(asString)
+		}
 		lowerString := strings.ToLower(asString)
 		normalize = normalize &&
 			lowerString == string(algo.NormalizeRunes([]rune(lowerString)))
@@ -129,6 +137,9 @@ func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy boo
 			caseMode == CaseSmart && lowerString != asString
 		if !caseSensitive {
 			asString = lowerString
+		}
+		if normalizeAlt {
+			alt = nfdAlt(asString)
 		}
 	}
 
@@ -141,6 +152,7 @@ func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy boo
 		forward:       forward,
 		withPos:       withPos,
 		text:          []rune(asString),
+		alt:           alt,
 		termSets:      termSets,
 		sortable:      sortable,
 		cacheable:     cacheable,
@@ -165,7 +177,31 @@ func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy boo
 	return ptr
 }
 
+// toNFC returns the NFC form of the query and whether to match its NFD form as
+// well. The query is unchanged if it is neither NFC nor NFD, such as when it
+// contains U+212B (ANGSTROM SIGN), which NFC replaces with U+00C5.
+func toNFC(str string) (string, bool) {
+	if nfc := norm.NFC.String(str); nfc == str || norm.NFD.String(str) == str {
+		return nfc, true
+	}
+	return str, false
+}
+
+// nfdAlt returns the NFD form of an NFC string if it is different
+func nfdAlt(str string) []rune {
+	if nfd := norm.NFD.String(str); nfd != str {
+		return []rune(nfd)
+	}
+	return nil
+}
+
 func parseTerms(fuzzy bool, caseMode Case, normalize bool, str string) []termSet {
+	// Match both NFC and NFD forms. The query is converted to NFC so that its
+	// substrings in the result cache also match both forms.
+	var normalizeAlt bool
+	if normalize {
+		str, normalizeAlt = toNFC(str)
+	}
 	str = strings.ReplaceAll(str, "\\ ", "\t")
 	tokens := _splitRegex.Split(str, -1)
 	sets := []termSet{}
@@ -230,6 +266,10 @@ func parseTerms(fuzzy bool, caseMode Case, normalize bool, str string) []termSet
 				set = termSet{}
 			}
 			textRunes := []rune(text)
+			var alt []rune
+			if normalizeAlt {
+				alt = nfdAlt(text)
+			}
 			if normalizeTerm {
 				textRunes = algo.NormalizeRunes(textRunes)
 			}
@@ -237,6 +277,7 @@ func parseTerms(fuzzy bool, caseMode Case, normalize bool, str string) []termSet
 				typ:           typ,
 				inv:           inv,
 				text:          textRunes,
+				alt:           alt,
 				caseSensitive: caseSensitive,
 				normalize:     normalizeTerm})
 			switchSet = true
@@ -286,7 +327,7 @@ func (p *Pattern) buildDirectAlgo(fuzzyAlgo algo.Algo) (algo.Algo, *term) {
 	}
 	if len(p.termSets) == 1 && len(p.termSets[0]) == 1 {
 		t := &p.termSets[0][0]
-		if !t.inv && t.typ == termFuzzy {
+		if !t.inv && t.typ == termFuzzy && t.alt == nil {
 			return fuzzyAlgo, t
 		}
 	}
@@ -407,10 +448,15 @@ func (p *Pattern) basicMatch(item *Item, withPos bool, slab *util.Slab) (Offset,
 	} else {
 		input = p.transformInput(item)
 	}
+	pfun := algo.ExactMatchNaive
 	if p.fuzzy {
-		return p.iter(p.fuzzyAlgo, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
+		pfun = p.fuzzyAlgo
 	}
-	return p.iter(algo.ExactMatchNaive, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
+	off, score, pos := p.iter(pfun, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
+	if off[0] < 0 && p.alt != nil {
+		return p.iter(pfun, input, p.caseSensitive, p.normalize, p.forward, p.alt, withPos, slab)
+	}
+	return off, score, pos
 }
 
 func (p *Pattern) extendedMatch(item *Item, withPos bool, slab *util.Slab) ([]Offset, int, *[]int) {
@@ -433,6 +479,9 @@ func (p *Pattern) extendedMatch(item *Item, withPos bool, slab *util.Slab) ([]Of
 		for _, term := range termSet {
 			pfun := p.procFun[term.typ]
 			off, score, pos := p.iter(pfun, input, term.caseSensitive, term.normalize, p.forward, term.text, withPos, slab)
+			if off[0] < 0 && term.alt != nil {
+				off, score, pos = p.iter(pfun, input, term.caseSensitive, term.normalize, p.forward, term.alt, withPos, slab)
+			}
 			if sidx := off[0]; sidx >= 0 {
 				if term.inv {
 					continue
