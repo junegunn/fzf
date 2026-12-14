@@ -1114,10 +1114,6 @@ class TestFish < TestBase
     :fish
   end
 
-  def trigger
-    '++'
-  end
-
   def new_shell
     tmux.send_keys 'env FZF_TMUX=1 XDG_CONFIG_HOME=/tmp/fzf-fish fish', :Enter
     tmux.send_keys 'function fish_prompt; end; clear', :Enter
@@ -1202,6 +1198,21 @@ class TestFish < TestBase
       tmux.until { |lines| assert_equal 1, lines.match_count }
       tmux.send_keys :Enter
       tmux.until { |lines| assert_equal "#{command}ature", lines.last }
+    end
+  end
+
+  def test_alt_c_cd_fail
+    set_var('FZF_ALT_C_COMMAND', 'echo /not-a-dir')
+    tmux.send_keys 'function fish_prompt; echo prompt; echo -n "> "; end; clear', :Enter
+    tmux.until { |lines| assert_equal %w[prompt >], lines }
+
+    tmux.send_keys :Escape, :c
+    tmux.until { |lines| assert_equal 1, lines.match_count }
+    tmux.send_keys :Enter
+
+    tmux.until do |lines|
+      assert_equal %w[prompt >], lines[-2..]
+      assert lines.any_include?("'/not-a-dir' does not exist")
     end
   end
 end
