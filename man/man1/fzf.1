@@ -415,6 +415,10 @@ Adaptive height has the following limitations:
 * fzf cannot start until the input ends or exceeds the height, so a stream
 that stays below it will delay the first render
 
+\fBtoggle\-zoom\fR action (\fIalt\-z\fR) switches between the given height and
+the full screen. The full screen view uses the alternate screen, so the content
+of the original screen is not changed.
+
 .TP
 .BI "\-\-min\-height=" "HEIGHT[+]"
 Minimum height when \fB\-\-height\fR is given as a percentage.
@@ -439,6 +443,9 @@ the \fB@fzf\-border\-label\fR option of the pane and sets its
 \fBpane\-border\-format\fR to read it back, so the label is displayed if
 \fBpane\-border\-status\fR is enabled in tmux. The title of the pane is left
 alone. On Zellij, the label is the name of the pane.
+
+On tmux 3.7 or above and on Zellij, \fBtoggle\-zoom\fR action (\fIalt\-z\fR)
+zooms the floating pane to the whole window, and back.
 
 fzf draws its own border instead when a border style is explicitly specified
 with \fB\-\-border\fR, so that it is the only border shown. \fBnone\fR and
@@ -1886,7 +1893,8 @@ e.g.
 
 \fIresize\fR
 .RS
-Triggered when the terminal size is changed.
+Triggered when the terminal size is changed, or when \fBtoggle\-zoom\fR changes
+the height of fzf.
 
 e.g.
      \fBfzf \-\-bind 'resize:transform\-header:echo Resized: ${FZF_COLUMNS}x${FZF_LINES}'\fR
@@ -2173,6 +2181,7 @@ A key or an event can be bound to one or more of the following actions.
     \fBtoggle\-track\-current\fR         (toggle tracking of the current item)
     \fBtoggle\-wrap\fR
     \fBtoggle\-wrap\-word\fR             \fIctrl\-/\fR  \fIalt\-/\fR
+    \fBtoggle\-zoom\fR                  \fIalt\-z\fR
     \fBtoggle+down\fR                  \fIctrl\-i  (tab)\fR
     \fBtoggle+up\fR                    \fIbtab    (shift\-tab)\fR
     \fBtrack\-current\fR                (track the current item; automatically disabled if focus changes)

@@ -3,9 +3,29 @@ package fzf
 import (
 	"fmt"
 	"os/exec"
+	"sync"
 )
 
-const zellijBorderLabelEnv = internalEnvPrefix + "ZELLIJ_LABEL_PANE"
+const (
+	zellijBorderLabelEnv = internalEnvPrefix + "ZELLIJ_LABEL_PANE"
+	zellijZoomEnv        = internalEnvPrefix + "ZELLIJ_ZOOM_PANE"
+)
+
+// Toggles the floating pane between its size and the whole tab. Unlike tmux,
+// Zellij keeps the fullscreen state of the other panes.
+type zellijZoom struct {
+	mutex sync.Mutex
+	pane  string
+}
+
+// Errors are ignored. The pane may be gone
+func (z *zellijZoom) toggle() {
+	z.mutex.Lock()
+	defer z.mutex.Unlock()
+	exec.Command("zellij", "action", "toggle-fullscreen", "-p", z.pane).Run()
+}
+
+func (z *zellijZoom) restore() {}
 
 // Errors are ignored. The pane may be gone
 func setZellijBorderLabel(pane string, label string) {
@@ -70,14 +90,14 @@ func runZellij(args []string, opts *Options) (int, error) {
 		if err != nil {
 			return nil, err
 		}
+		// 'zellij run' cannot set the new pane's environment, so the command
+		// exports it itself. exec avoids a lingering shell
+		exports := fmt.Sprintf(`export %s="$ZELLIJ_PANE_ID"; `, zellijZoomEnv)
 		if ownsLabel {
-			// 'zellij run' cannot set the new pane's environment, so the
-			// command exports it itself. exec avoids a lingering shell
-			zellijArgs = append(zellijArgs, sh, "-c", fmt.Sprintf(`export %s="$ZELLIJ_PANE_ID"; exec %s %s`,
-				zellijBorderLabelEnv, escapeSingleQuote(sh), escapeSingleQuote(temp)))
-		} else {
-			zellijArgs = append(zellijArgs, sh, temp)
+			exports += fmt.Sprintf(`export %s="$ZELLIJ_PANE_ID"; `, zellijBorderLabelEnv)
 		}
+		zellijArgs = append(zellijArgs, sh, "-c", fmt.Sprintf(`%sexec %s %s`,
+			exports, escapeSingleQuote(sh), escapeSingleQuote(temp)))
 		return exec.Command("zellij", zellijArgs...), nil
 	}, opts, true)
 }

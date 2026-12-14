@@ -28,6 +28,21 @@ class TestTmux < TestInteractive
     assert_equal '99', fzf_output
   end
 
+  def test_floating_pane_toggle_zoom
+    tmux.send_keys "seq 100 | #{fzf('--popup center,50% --margin 0')}", :Enter
+    tmux.until { |lines| assert_equal 100, lines.item_count }
+    pane = floating_pane
+    refute_nil pane
+    state = -> { IO.popen(['tmux', 'display-message', '-p', '-t', pane, "\#{pane_floating_flag} \#{window_zoomed_flag}"], &:read).chomp }
+
+    tmux.send_keys 'M-z'
+    wait { assert_equal '0 1', state.call }
+    tmux.send_keys 'M-z'
+    wait { assert_equal '1 0', state.call }
+    tmux.send_keys :Enter
+    assert_equal '1', fzf_output
+  end
+
   def test_floating_pane_killed
     tmux.send_keys "seq 100 | #{FZF} --popup bottom,50% --margin 0; echo code:$?", :Enter
     tmux.until { |lines| assert_equal 100, lines.item_count }

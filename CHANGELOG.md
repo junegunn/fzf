@@ -3,6 +3,11 @@ CHANGELOG
 
 0.75.1
 ------
+- Added `toggle-zoom` action to switch between the `--height` area and full screen (#4983)
+    - Bound to `alt-z` by default
+    - Uses the alternate screen, so the content of the original screen is not changed
+    - In a floating pane (`--popup` on tmux 3.7 or above, or on Zellij), zooms the pane to the whole window
+    - Does nothing in other cases
 - Added `--spinner=CHARS` to change the spinner animation and `--no-spinner` to hide it (#4977)
     ```sh
     # Moon phase spinner

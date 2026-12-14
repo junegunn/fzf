@@ -314,6 +314,7 @@ type Terminal struct {
 	queryLen             [2]int
 	layout               layoutType
 	fullscreen           bool
+	zoomed               bool
 	keepRight            bool
 	hscroll              bool
 	hscrollOff           int
@@ -479,6 +480,7 @@ type Terminal struct {
 	clickFooterColumn    int
 	proxyScript          string
 	setNativeLabel       func(string)
+	paneZoomer           paneZoomer
 	numLinesCache        map[int32]numLinesCacheValue
 	raw                  bool
 	lastActivity         time.Time
@@ -637,6 +639,7 @@ const (
 	actToggleHeader
 	actToggleWrap
 	actToggleWrapWord
+	actToggleZoom
 	actToggleMultiLine
 	actToggleHscroll
 	actToggleRaw
@@ -906,6 +909,7 @@ func defaultKeymap() map[tui.Event][]*action {
 	}
 	add(tui.CtrlSlash, actToggleWrapWord)
 	addEvent(tui.AltKey('/'), actToggleWrapWord)
+	addEvent(tui.AltKey('z'), actToggleZoom)
 
 	addEvent(tui.AltKey('b'), actBackwardWord)
 	add(tui.ShiftLeft, actBackwardWord)
@@ -1181,6 +1185,7 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		printsep:           opts.PrintSep,
 		proxyScript:        opts.ProxyScript,
 		setNativeLabel:     nativeLabelSetter(),
+		paneZoomer:         newPaneZoomer(),
 		merger:             em,
 		passMerger:         em,
 		resultMerger:       em,
@@ -5784,7 +5789,21 @@ func replacePlaceholder(params replacePlaceholderParams) (string, []string) {
 	return replaced, tempFiles
 }
 
+func (t *Terminal) closeTui() {
+	if t.zoomed && !t.cleanExit {
+		// Leave the final screen in the original area
+		t.zoomed = false
+		t.fullRedraw()
+		t.flush()
+	}
+	if t.paneZoomer != nil {
+		t.paneZoomer.restore()
+	}
+	t.tui.Close()
+}
+
 func (t *Terminal) fullRedraw() {
+	t.tui.Zoom(t.zoomed)
 	t.tui.Clear()
 	t.tui.Refresh()
 	t.printAll()
@@ -6743,7 +6762,7 @@ func (t *Terminal) Loop() error {
 			if t.listener != nil {
 				t.listener.Close()
 			}
-			t.tui.Close()
+			t.closeTui()
 			code = getCode()
 			if code <= ExitNoMatch && t.history != nil {
 				t.history.append(string(t.input))
@@ -7275,7 +7294,7 @@ func (t *Terminal) Loop() error {
 				if valid {
 					// We do not remove temp files in this case
 					command, _ := t.replacePlaceholder(a.a, false, string(t.input), list)
-					t.tui.Close()
+					t.closeTui()
 					if t.history != nil {
 						t.history.append(string(t.input))
 					}
@@ -7855,6 +7874,14 @@ func (t *Terminal) Loop() error {
 				}
 			case actClearScreen:
 				req(reqFullRedraw)
+			case actToggleZoom:
+				if !t.fullscreen {
+					// Fires the resize event, like the floating pane case below
+					t.zoomed = !t.zoomed
+					req(reqResize)
+				} else if t.paneZoomer != nil {
+					go t.paneZoomer.toggle()
+				}
 			case actClearQuery:
 				t.input = []rune{}
 				t.cx = 0
@@ -8201,6 +8228,8 @@ func (t *Terminal) Loop() error {
 			case actSigStop:
 				p, err := os.FindProcess(os.Getpid())
 				if err == nil {
+					// The shell should print to the main screen
+					t.tui.Zoom(false)
 					t.tui.Clear()
 					t.tui.Pause(t.fullscreen)
 					notifyStop(p)

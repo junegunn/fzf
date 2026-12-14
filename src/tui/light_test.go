@@ -478,3 +478,45 @@ func TestLightRendererSGRDeduplication(t *testing.T) {
 		t.Errorf("expected: %q\n     got: %q", expected, string(bytes))
 	}
 }
+
+func TestLightRendererZoom(t *testing.T) {
+	renderer, _ := NewLightRenderer(
+		"", nil, &ColorTheme{}, true, false, 8, true, false,
+		func(h int) int { return 5 })
+	r := renderer.(*LightRenderer)
+	r.yoffset = 10
+
+	out, err := os.CreateTemp(t.TempDir(), "fzf-ttyout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	r.ttyout = out
+
+	// At the bottom of a 4-line area
+	r.y = 3
+	r.Zoom(true)
+	if !r.zoomed || r.y != 0 || r.maxHeight(30) != 30 || r.Top() != 0 {
+		t.Errorf("zoomed: %v, y: %d, maxHeight: %d, top: %d", r.zoomed, r.y, r.maxHeight(30), r.Top())
+	}
+	r.flush()
+	r.Zoom(true)
+
+	r.Zoom(false)
+	if r.zoomed || r.y != 0 || r.maxHeight(30) != 5 || r.Top() != 10 || !r.offsetStale {
+		t.Errorf("zoomed: %v, y: %d, maxHeight: %d, top: %d, stale: %v", r.zoomed, r.y, r.maxHeight(30), r.Top(), r.offsetStale)
+	}
+
+	frame := func(body string) string {
+		return "\x1b[?2026h\x1b[?7l\x1b[?25l" + body + "\x1b[?25h\x1b[?7h\x1b[?2026l"
+	}
+	// Move to the origin before the alternate screen saves the cursor
+	expected := frame("\x1b[3A\r\x1b[0m") + "\x1b[?1049h" + frame("\x1b[H") + "\x1b[?1049l"
+	bytes, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(bytes) != expected {
+		t.Errorf("expected: %q\n     got: %q", expected, string(bytes))
+	}
+}

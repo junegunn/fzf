@@ -189,6 +189,7 @@ type LightRenderer struct {
 	tabstop       int
 	escDelay      int
 	fullscreen    bool
+	zoomed        bool // Started with --height, now on the alternate screen
 	altScreen     bool
 	upOneLine     bool
 	queued        strings.Builder
@@ -340,6 +341,37 @@ func (r *LightRenderer) Init() error {
 
 func (r *LightRenderer) Resize(maxHeightFunc func(int) int) {
 	r.maxHeightFunc = maxHeightFunc
+}
+
+func (r *LightRenderer) maxHeight(termHeight int) int {
+	if r.zoomed {
+		return termHeight
+	}
+	return r.maxHeightFunc(termHeight)
+}
+
+// Zoom moves the --height area to the alternate screen, or back. The main
+// screen is left untouched, so nothing scrolls.
+func (r *LightRenderer) Zoom(zoom bool) {
+	if r.fullscreen || r.zoomed == zoom {
+		return
+	}
+	if zoom {
+		// The alternate screen saves the cursor at our origin, and restores it
+		// when we leave
+		r.origin()
+		r.smcup()
+		r.csi("H")
+	} else {
+		r.rmcup()
+	}
+	r.y, r.x = 0, 0
+	r.offsetMutex.Lock()
+	r.zoomed = zoom
+	if !zoom {
+		r.invalidateOffset()
+	}
+	r.offsetMutex.Unlock()
 }
 
 func (r *LightRenderer) makeSpace() {
@@ -1239,7 +1271,9 @@ func (r *LightRenderer) mouseSequence(sz *int) Event {
 		return Event{Invalid, 0, nil}
 	}
 	r.offsetMutex.Lock()
-	y -= r.yoffset
+	if !r.zoomed {
+		y -= r.yoffset
+	}
 	r.offsetMutex.Unlock()
 
 	down := rest[end] == 'M'
@@ -1319,7 +1353,7 @@ func (r *LightRenderer) checkOffset() bool {
 	}
 	size := r.rawSize()
 	r.offsetMutex.Lock()
-	stale := r.offsetStale || size.Lines != r.offsetSize.Lines || size.Columns != r.offsetSize.Columns
+	stale := !r.zoomed && (r.offsetStale || size.Lines != r.offsetSize.Lines || size.Columns != r.offsetSize.Columns)
 	gen := r.offsetGen
 	r.offsetMutex.Unlock()
 	if !stale {
@@ -1381,6 +1415,10 @@ func (r *LightRenderer) Pause(clear bool) {
 		if r.fullscreen {
 			r.rmcup()
 		} else {
+			if r.zoomed {
+				// For a clean alternate screen
+				r.rmcup()
+			}
 			r.smcup()
 			r.csi("H")
 		}
@@ -1431,7 +1469,12 @@ func (r *LightRenderer) Resume(clear bool, sigcont bool) {
 		if r.fullscreen {
 			r.smcup()
 		} else {
+			// Even when zoomed, as the program may have left the alternate
+			// screen. This restores the cursor at our origin.
 			r.rmcup()
+			if r.zoomed {
+				r.smcup()
+			}
 		}
 	} else if sigcont && !r.fullscreen {
 		// NOTE: SIGCONT (Coming back from CTRL-Z):
@@ -1448,7 +1491,7 @@ func (r *LightRenderer) Resume(clear bool, sigcont bool) {
 }
 
 func (r *LightRenderer) Clear() {
-	if r.fullscreen {
+	if r.fullscreen || r.zoomed {
 		r.csi("H")
 	}
 	r.origin()
@@ -1482,6 +1525,7 @@ func (r *LightRenderer) Refresh() {
 
 func (r *LightRenderer) Close() {
 	r.handOver(true)
+	r.Zoom(false)
 	if r.clearOnExit {
 		if r.fullscreen {
 			r.rmcup()
@@ -1510,6 +1554,9 @@ func (r *LightRenderer) Close() {
 func (r *LightRenderer) Top() int {
 	r.offsetMutex.Lock()
 	defer r.offsetMutex.Unlock()
+	if r.zoomed {
+		return 0
+	}
 	return r.yoffset
 }
 

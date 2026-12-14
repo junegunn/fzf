@@ -117,6 +117,8 @@ func (r *FullscreenRenderer) PassThrough(str string) {
 
 func (r *FullscreenRenderer) Resize(maxHeightFunc func(int) int) {}
 
+func (r *FullscreenRenderer) Zoom(bool) {}
+
 func (r *FullscreenRenderer) DefaultTheme() *ColorTheme {
 	s, e := r.getScreen()
 	if e != nil {

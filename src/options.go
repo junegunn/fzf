@@ -1861,6 +1861,8 @@ func parseActionList(masked string, original string, prevActions []*action, putA
 			appendAction(actToggleWrap)
 		case "toggle-wrap-word":
 			appendAction(actToggleWrapWord)
+		case "toggle-zoom":
+			appendAction(actToggleZoom)
 		case "toggle-multi-line":
 			appendAction(actToggleMultiLine)
 		case "toggle-hscroll":

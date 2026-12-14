@@ -88,10 +88,10 @@ func (r *LightRenderer) updateTerminalSize() {
 
 	if err == nil {
 		r.width = width
-		r.height = r.maxHeightFunc(height)
+		r.height = r.maxHeight(height)
 	} else {
 		r.width = getEnv("COLUMNS", defaultWidth)
-		r.height = r.maxHeightFunc(getEnv("LINES", defaultHeight))
+		r.height = r.maxHeight(getEnv("LINES", defaultHeight))
 	}
 }
 

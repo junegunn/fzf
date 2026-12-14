@@ -208,6 +208,53 @@ class TestLayout < TestInteractive
     assert_equal '4', fzf_output
   end
 
+  def test_height_toggle_zoom
+    tmux.send_keys "printf '\\033[H\\033[2J'; echo above; seq 100 | #{fzf('--height=5')}", :Enter
+    tmux.until do |lines|
+      assert_includes lines, 'above'
+      assert_includes lines, '  3'
+      refute_includes lines, '  4'
+    end
+
+    tmux.send_keys 'M-z'
+    lines = tmux.until do |lines|
+      refute_includes lines, 'above'
+      assert_includes lines, '  10'
+    end
+    tmux.click(3, lines.index('  10') + 1)
+    tmux.until { |lines| assert_includes lines, '> 10' }
+
+    tmux.send_keys 'M-z'
+    tmux.until do |lines|
+      assert_includes lines, 'above'
+      assert_includes lines, '> 10'
+      refute_includes lines, '  8'
+    end
+    tmux.send_keys :Enter
+    assert_equal '10', fzf_output
+  end
+
+  def test_height_toggle_zoom_execute
+    # The command leaves the alternate screen like a full-screen program
+    command = %(printf "\\033[?1049h"; echo executed; printf "\\033[?1049l")
+    tmux.send_keys %(printf '\\033[H\\033[2J'; echo above; seq 100 | #{fzf("--height=5 --bind 'ctrl-x:execute(#{command})'")}), :Enter
+    tmux.until { |lines| assert_includes lines, '  3' }
+    tmux.send_keys 'M-z'
+    tmux.until { |lines| assert_includes lines, '  10' }
+    tmux.send_keys 'C-x'
+    tmux.until do |lines|
+      refute_includes lines, 'above'
+      assert_includes lines, '  10'
+    end
+    tmux.send_keys 'M-z'
+    tmux.until do |lines|
+      assert_includes lines, 'above'
+      refute_includes lines, '  10'
+    end
+    tmux.send_keys :Enter
+    assert_equal '1', fzf_output
+  end
+
   def test_mouse_mode_after_long_execute_silent
     mouse_mode = -> { IO.popen(%W[tmux display -p -t #{tmux.win} \#{mouse_sgr_flag}], &:read).strip }
     tmux.send_keys %(seq 10 | #{FZF} --bind 'ctrl-x:execute-silent(sleep 1.5)'), :Enter

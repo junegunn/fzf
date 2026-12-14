@@ -856,6 +856,7 @@ type Renderer interface {
 	DefaultTheme() *ColorTheme
 	Init() error
 	Resize(maxHeightFunc func(int) int)
+	Zoom(zoom bool)
 	Pause(clear bool)
 	Resume(clear bool, sigcont bool)
 	Clear()

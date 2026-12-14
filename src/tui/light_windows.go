@@ -139,11 +139,11 @@ func (r *LightRenderer) Size() TermSize {
 	var bufferInfo windows.ConsoleScreenBufferInfo
 	if err := windows.GetConsoleScreenBufferInfo(windows.Handle(r.outHandle), &bufferInfo); err != nil {
 		w = getEnv("COLUMNS", defaultWidth)
-		h = r.maxHeightFunc(getEnv("LINES", defaultHeight))
+		h = r.maxHeight(getEnv("LINES", defaultHeight))
 
 	} else {
 		w = int(bufferInfo.Window.Right - bufferInfo.Window.Left)
-		h = r.maxHeightFunc(int(bufferInfo.Window.Bottom - bufferInfo.Window.Top))
+		h = r.maxHeight(int(bufferInfo.Window.Bottom - bufferInfo.Window.Top))
 	}
 	return TermSize{h, w, 0, 0}
 }

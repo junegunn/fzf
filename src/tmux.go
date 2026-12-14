@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/junegunn/fzf/src/tui"
 )
@@ -71,6 +72,69 @@ const (
 	tmuxBorderLabelOption = "@fzf-border-label"
 	tmuxBorderLabelEnv    = internalEnvPrefix + "TMUX_LABEL_PANE"
 )
+
+// The floating pane running fzf, and the pane fzf was started from
+const tmuxZoomEnv = internalEnvPrefix + "TMUX_ZOOM_PANES"
+
+// Zooms the floating pane to the whole window, and back. A zoomed floating
+// pane is no longer floating. If another pane was zoomed, tmux unzooms it, so
+// it is zoomed again afterwards.
+type tmuxZoom struct {
+	mutex        sync.Mutex
+	pane         string
+	origin       string
+	originZoomed bool
+}
+
+func newTmuxZoom(env string) *tmuxZoom {
+	panes := strings.Fields(env)
+	if len(panes) != 2 {
+		return nil
+	}
+	return &tmuxZoom{pane: panes[0], origin: panes[1]}
+}
+
+func (z *tmuxZoom) toggle() {
+	z.mutex.Lock()
+	defer z.mutex.Unlock()
+	z.update(func(zoomed bool) bool { return !zoomed })
+}
+
+// Zooms the other pane again before the floating pane closes
+func (z *tmuxZoom) restore() {
+	z.mutex.Lock()
+	defer z.mutex.Unlock()
+	if z.originZoomed {
+		z.update(func(bool) bool { return false })
+	}
+}
+
+// Errors are ignored. The pane may be gone
+func (z *tmuxZoom) update(next func(bool) bool) {
+	out, err := exec.Command("tmux", "display-message", "-p", "-t", z.pane,
+		"#{pane_floating_flag} #{window_zoomed_flag}").Output()
+	if err != nil {
+		return
+	}
+	floating, windowZoomed, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	// Active, as it receives the keys, so the window is zoomed to this pane
+	zoomed := floating == "0" && windowZoomed == "1"
+	if next(zoomed) == zoomed {
+		return
+	}
+	args := []string{"resize-pane", "-Z", "-t", z.pane}
+	if !zoomed {
+		z.originZoomed = windowZoomed == "1"
+		if z.originZoomed {
+			// The first one unzooms the other pane
+			args = append(args, ";", "resize-pane", "-Z", "-t", z.pane)
+		}
+	} else if z.originZoomed {
+		z.originZoomed = false
+		args = append(args, ";", "resize-pane", "-Z", "-t", z.origin)
+	}
+	exec.Command("tmux", args...).Run()
+}
 
 // Errors are ignored. The pane may be gone
 func setTmuxBorderLabel(pane string, label string) {
@@ -146,6 +210,8 @@ func runTmuxFloatingPane(argStr string, dir string, windowWidth int, windowHeigh
 		// The pane should always close on exit like a popup, even when
 		// remain-on-exit is on.
 		setup := `tmux set-option -p -t "$TMUX_PANE" remain-on-exit off 2> /dev/null; `
+		target := os.Getenv("TMUX_PANE")
+		setup += fmt.Sprintf(`export %s="$TMUX_PANE "%s; `, tmuxZoomEnv, escapeSingleQuote(target))
 
 		// --border-label lives in a pane-scoped user option that
 		// pane-border-format reads back, so a program in the pane cannot
@@ -171,7 +237,6 @@ func runTmuxFloatingPane(argStr string, dir string, windowWidth int, windowHeigh
 		}
 		paneCmd := fmt.Sprintf("%s%s %s; echo $? > %s; tmux wait-for -S %s",
 			setup, escapeSingleQuote(sh), escapeSingleQuote(temp), code, signal)
-		target := os.Getenv("TMUX_PANE")
 		newPane := "tmux new-pane -A"
 		if !overZoom {
 			// Unzoom the window first; creating a floating pane over a

@@ -105,6 +105,26 @@ func nativeLabelSetter() func(string) {
 	return updater.update
 }
 
+// Zooms the floating pane fzf runs in
+type paneZoomer interface {
+	toggle()
+	// Undoes what zooming changed outside the pane, before it closes
+	restore()
+}
+
+// nil if fzf does not run in a floating pane
+func newPaneZoomer() paneZoomer {
+	// Read both, so neither is left behind
+	tmuxPanes, zellijPane := takeEnv(tmuxZoomEnv), takeEnv(zellijZoomEnv)
+	if zoom := newTmuxZoom(tmuxPanes); zoom != nil {
+		return zoom
+	}
+	if zellijPane != "" {
+		return &zellijZoom{pane: zellijPane}
+	}
+	return nil
+}
+
 func popupArgStr(args []string, opts *Options) (string, string) {
 	fzf, rest := args[0], args[1:]
 	args = []string{"--bind=ctrl-z:ignore"}
