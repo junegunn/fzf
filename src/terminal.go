@@ -4925,6 +4925,15 @@ func isImagePassThrough(passThrough string) bool {
 	return sixelBeginRegex.MatchString(passThrough)
 }
 
+// Whether the line has any pass-through or non-blank text
+func hasVisibleContent(line string) bool {
+	if findPassThrough(line) != nil {
+		return true
+	}
+	stripped, _, _ := extractColor(line, nil, nil)
+	return len(strings.TrimSpace(stripped)) > 0
+}
+
 // Whether any line carries an image
 func containsImage(lines []string) bool {
 	for _, line := range lines {
@@ -5191,6 +5200,7 @@ func (t *Terminal) renderPreviewText(height int, lines []string, lineNo int, unc
 	spinnerRedraw := t.pwindow.Y() == 0
 	wiped := false
 	image := false
+	imageOnly := false
 	wireframe := false
 	var index int
 	var line string
@@ -5289,6 +5299,9 @@ Loop:
 					if y+requiredLines == height {
 						t.pwindow.Move(height-1, maxWidth-1)
 						t.previewed.filled = true
+						// Nothing left to show (e.g. chafa's ESC[?25h on the next line)
+						imageOnly = idx == len(passThroughs)-1 && !hasVisibleContent(line) &&
+							!slices.ContainsFunc(lines[index+1:], hasVisibleContent)
 						break Loop
 					}
 					t.pwindow.MoveAndClear(y+requiredLines, 0)
@@ -5407,7 +5420,7 @@ Loop:
 		}
 		lineNo++
 	}
-	t.previewer.scrollable = t.previewer.scrollable || t.previewed.filled || index < len(lines)-1
+	t.previewer.scrollable = t.previewer.scrollable || !imageOnly && (t.previewed.filled || index < len(lines)-1)
 	t.previewed.image = image
 	t.previewed.wireframe = wireframe
 }
