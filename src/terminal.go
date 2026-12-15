@@ -58,6 +58,7 @@ var offsetTrimCharsRegex *regexp.Regexp
 var passThroughBeginRegex *regexp.Regexp
 var passThroughEndTmuxRegex *regexp.Regexp
 var sixelBeginRegex *regexp.Regexp
+var sixelWidthRegex *regexp.Regexp
 var cursorBackRegex *regexp.Regexp
 var ttyin *os.File
 
@@ -97,6 +98,8 @@ func init() {
 	passThroughBeginRegex = regexp.MustCompile(`\x1bPtmux;\x1b\x1b|\x1b(_G|P[0-9;]*q)|\x1b]1337;`)
 	passThroughEndTmuxRegex = regexp.MustCompile(`[^\x1b]\x1b\\`)
 	sixelBeginRegex = regexp.MustCompile(`^\x1bP[0-9;]*q`)
+	// Raster attributes: "Pan;Pad;Ph;Pv
+	sixelWidthRegex = regexp.MustCompile(`^\x1bP[0-9;]*q"[0-9]+;[0-9]+;([0-9]+)`)
 
 	// CUB right before an IND, used to return to the column a row started on
 	cursorBackRegex = regexp.MustCompile(`\x1b\[([0-9]*)D$`)
@@ -2334,7 +2337,7 @@ func (t *Terminal) displayWidthWithPrefix(str string, prefixWidth int) int {
 // displayWidthWithoutEscapes is displayWidthWithPrefix for a string that may
 // still carry pass-throughs and ANSI codes, neither of which take any column.
 func (t *Terminal) displayWidthWithoutEscapes(str string, prefixWidth int) int {
-	_, text := extractPassThroughs(str)
+	_, text, _ := extractPassThroughs(str)
 	stripped, _, _ := extractColor(text, nil, nil)
 	return t.displayWidthWithPrefix(stripped, prefixWidth)
 }
@@ -4939,9 +4942,54 @@ func containsImage(lines []string) bool {
 	return false
 }
 
-func extractPassThroughs(line string) ([]string, string) {
+// Width of an image in columns, 1 if unknown
+func (t *Terminal) imageColumns(passThrough string) int {
+	if inner, wrapped := strings.CutPrefix(passThrough, "\x1bPtmux;\x1b"); wrapped {
+		passThrough = inner
+	}
+	var cols string
+	if after, ok := strings.CutPrefix(passThrough, "\x1b_G"); ok {
+		// Kitty: c=N in the control data
+		if index := strings.IndexAny(after, ";\x1b"); index >= 0 {
+			after = after[:index]
+		}
+		for _, key := range strings.Split(after, ",") {
+			if value, ok := strings.CutPrefix(key, "c="); ok {
+				cols = value
+			}
+		}
+	} else if after, ok := strings.CutPrefix(passThrough, "\x1b]1337;"); ok {
+		// iTerm2: width=N without a unit
+		if index := strings.IndexAny(after, ":\a\x1b"); index >= 0 {
+			after = after[:index]
+		}
+		if args, ok := strings.CutPrefix(after, "File="); ok {
+			after = args
+		} else {
+			after = strings.TrimPrefix(after, "MultipartFile=")
+		}
+		for _, arg := range strings.Split(after, ";") {
+			if value, ok := strings.CutPrefix(arg, "width="); ok {
+				cols = value
+			}
+		}
+	} else if t.termSize.PxWidth > 0 {
+		if match := sixelWidthRegex.FindStringSubmatch(passThrough); match != nil {
+			px, _ := strconv.Atoi(match[1])
+			return max(1, (px*t.termSize.Columns+t.termSize.PxWidth-1)/t.termSize.PxWidth)
+		}
+	}
+	if n, err := strconv.Atoi(cols); err == nil && n > 0 {
+		return n
+	}
+	return 1
+}
+
+// Also returns the offset of the first pass-through in the transformed line
+func extractPassThroughs(line string) ([]string, string, int) {
 	passThroughs := []string{}
 	transformed := ""
+	first := -1
 	index := 0
 	for {
 		rest := line[index:]
@@ -4952,10 +5000,13 @@ func extractPassThroughs(line string) ([]string, string) {
 		}
 		passThroughs = append(passThroughs, rest[loc[0]:loc[1]])
 		transformed += line[index : index+loc[0]]
+		if first < 0 {
+			first = len(transformed)
+		}
 		index += loc[1]
 	}
 
-	return passThroughs, transformed
+	return passThroughs, transformed, first
 }
 
 // splitOnIND breaks a preview line on IND (ESC D), which moves the cursor
@@ -5150,7 +5201,21 @@ Loop:
 			ansi.lbg = -1
 		}
 
-		passThroughs, line := extractPassThroughs(line)
+		passThroughs, line, first := extractPassThroughs(line)
+
+		// Spaces before an image shift it to the right (e.g. chafa --align hcenter)
+		indent := 0
+		if first > 0 && isImagePassThrough(passThroughs[0]) && isSafePassThrough(passThroughs[0]) {
+			prefix, _, _ := extractColor(line[:first], nil, nil)
+			if len(prefix) > 0 && strings.Trim(prefix, " ") == "" {
+				// Spaces as wide as the window are for a wider view (e.g. chafa without --view-size)
+				if len(prefix) < maxWidth {
+					indent = max(0, min(len(prefix), maxWidth-t.imageColumns(passThroughs[0])))
+				}
+				line = line[first:]
+			}
+		}
+
 		passThroughs = slices.DeleteFunc(passThroughs, func(s string) bool { return !isSafePassThrough(s) })
 		line = strings.TrimLeft(strings.TrimRight(line, "\r\n"), "\r")
 
@@ -5214,8 +5279,9 @@ Loop:
 				image = image || isImage
 				if idx == 0 {
 					t.pwindow.MoveAndClear(y, x)
-				} else {
-					t.pwindow.Move(y, x)
+				}
+				if idx > 0 || indent > 0 {
+					t.pwindow.Move(y, x+indent)
 				}
 				t.tui.PassThrough(wrapPassThrough(passThrough, inTmux))
 
@@ -5226,6 +5292,10 @@ Loop:
 						break Loop
 					}
 					t.pwindow.MoveAndClear(y+requiredLines, 0)
+					// Text after the image starts below it
+					if indent > 0 && len(line) > 0 {
+						t.pwindow.Move(y+requiredLines, x+indent)
+					}
 				}
 			}
 

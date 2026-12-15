@@ -549,10 +549,41 @@ func TestExtractPassthroughs(t *testing.T) {
 		}
 		garbage := "\x1bPtmux;\x1b]1337;\x1b_Ga=\x1b]1337;bar\x1b."
 		line = strings.Repeat("foo"+middle+middle+"baz", 3) + garbage
-		passthroughs, result := extractPassThroughs(line)
-		if result != "foobazfoobazfoobaz"+garbage || len(passthroughs) != 6 {
+		passthroughs, result, first := extractPassThroughs(line)
+		if result != "foobazfoobazfoobaz"+garbage || len(passthroughs) != 6 || first != 3 {
 			t.Error("failed to extract passthroughs")
 		}
+	}
+}
+
+func TestImageColumns(t *testing.T) {
+	term := Terminal{termSize: tui.TermSize{Lines: 24, Columns: 80, PxWidth: 800, PxHeight: 480}}
+	sixel := "\x1bP0;1;0q\"1;1;95;60#0~\x1b\\"
+	for _, tc := range []struct {
+		given string
+		cols  int
+	}{
+		{sixel, 10},
+		{"\x1bPtmux;" + strings.ReplaceAll(sixel, "\x1b", "\x1b\x1b") + "\x1b\\", 10},
+		{"\x1bP0;1;0q#0~\x1b\\", 1},
+		{"\x1b]1337;File=inline=1:AAAA\a", 1},
+		{"\x1b]1337;File=inline=1;width=8;height=2:AAAA\a", 8},
+		{"\x1b]1337;File=width=8;inline=1:AAAA\a", 8},
+		{"\x1b]1337;MultipartFile=width=8;inline=1\a", 8},
+		{"\x1b]1337;File=inline=1;width=80px:AAAA\a", 1},
+		{"\x1b]1337;File=inline=1;width=50%:AAAA\a", 1},
+		{"\x1bPtmux;\x1b\x1b]1337;File=inline=1;width=8:AAAA\a\x1b\\", 8},
+		{"\x1b_Ga=T,f=32,s=80,v=40,c=8,r=2,m=1;AAAA\x1b\\", 8},
+		{"\x1b_Ga=T,f=32,s=80,v=40,m=1;c=8\x1b\\", 1},
+		{"\x1bPtmux;\x1b\x1b_Ga=T,U=1,c=8,r=2,m=1\x1b\x1b\\\x1b\\", 8},
+	} {
+		if actual := term.imageColumns(tc.given); actual != tc.cols {
+			t.Errorf("%q: expected %d, got %d", tc.given, tc.cols, actual)
+		}
+	}
+	term.termSize.PxWidth = 0
+	if actual := term.imageColumns(sixel); actual != 1 {
+		t.Errorf("expected 1 without pixel size, got %d", actual)
 	}
 }
 
