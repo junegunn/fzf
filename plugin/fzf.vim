@@ -112,12 +112,18 @@ function! fzf#shellescape(arg, ...)
   endtry
 endfunction
 
+" Neovim 0.13 tempname() and fnamemodify() return forward slashes regardless
+" of 'shellslash' (#4988)
+function! s:backslash(path)
+  return s:is_win ? tr(a:path, '/', '\') : a:path
+endfunction
+
 function! s:fzf_getcwd()
   return s:fzf_call('getcwd')
 endfunction
 
 function! s:fzf_fnamemodify(fname, mods)
-  return s:fzf_call('fnamemodify', a:fname, a:mods)
+  return s:backslash(s:fzf_call('fnamemodify', a:fname, a:mods))
 endfunction
 
 function! s:fzf_expand(fmt)
@@ -125,9 +131,7 @@ function! s:fzf_expand(fmt)
 endfunction
 
 function! s:fzf_tempname()
-  let temp = s:fzf_call('tempname')
-  " Neovim 0.13 returns forward slashes regardless of 'shellslash' (#4988)
-  return s:is_win ? tr(temp, '/', '\') : temp
+  return s:backslash(s:fzf_call('tempname'))
 endfunction
 
 let s:layout_keys = ['window', 'popup', 'tmux', 'up', 'down', 'left', 'right']
@@ -1306,6 +1310,8 @@ function! s:shortpath()
     let short = pathshorten(short)
   endif
   let slash = (s:is_win && !&shellslash) ? '\' : '/'
+  " Neovim 0.13 fnamemodify() returns forward slashes regardless of 'shellslash'
+  let short = tr(short, '/', slash)
   return empty(short) ? '~'.slash : short . (short =~ escape(slash, '\').'$' ? '' : slash)
 endfunction
 

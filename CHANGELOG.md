@@ -12,6 +12,9 @@ CHANGELOG
 - Fixed the preview window showing a scroll indicator after a full-height image when only blank lines or escape sequences follow it (e.g. `chafa -f iterm`)
 - [fish] Fixed the default value of `nth` for CTRL-R (#4992)
 - [vim] Fixed `fzf#run` with a list source failing on Windows with Neovim 0.13 (#4988) (@DanSM-5)
+- [vim] Fixed two issues on Windows with Neovim 0.13
+    - Selecting the file open in the current window ran `:edit` on it, which fails with E37 when the buffer has unsaved changes
+    - The `:FZF` prompt showed mixed path separators, e.g. `~/g/fzf\`
 
 0.76.0
 ------
