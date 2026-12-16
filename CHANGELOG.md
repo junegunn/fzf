@@ -11,6 +11,7 @@ CHANGELOG
       ```
 - Fixed the preview window showing a scroll indicator after a full-height image when only blank lines or escape sequences follow it (e.g. `chafa -f iterm`)
 - [fish] Fixed the default value of `nth` for CTRL-R (#4992)
+- [vim] Fixed `fzf#run` with a list source failing on Windows with Neovim 0.13 (#4988) (@DanSM-5)
 
 0.76.0
 ------

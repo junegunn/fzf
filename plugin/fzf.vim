@@ -125,7 +125,9 @@ function! s:fzf_expand(fmt)
 endfunction
 
 function! s:fzf_tempname()
-  return s:fzf_call('tempname')
+  let temp = s:fzf_call('tempname')
+  " Neovim 0.13 returns forward slashes regardless of 'shellslash' (#4988)
+  return s:is_win ? tr(temp, '/', '\') : temp
 endfunction
 
 let s:layout_keys = ['window', 'popup', 'tmux', 'up', 'down', 'left', 'right']
