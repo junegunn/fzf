@@ -10,6 +10,7 @@ CHANGELOG
       fzf --preview 'chafa --view-size ${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES} --align hcenter {}'
       ```
 - Fixed the preview window showing a scroll indicator after a full-height image when only blank lines or escape sequences follow it (e.g. `chafa -f iterm`)
+- [fish] Fixed the default value of `nth` for CTRL-R (#4992)
 
 0.76.0
 ------
