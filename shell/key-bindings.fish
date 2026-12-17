@@ -245,7 +245,7 @@ function fzf_key_bindings
 
     # Finalize fzf options
     set -lx -- FZF_DEFAULT_OPTS (__fzf_defaults '' \
-      "--with-nth=$with_nth --nth=3..,.. --scheme=history --multi --no-multi-line" \
+      "--with-nth=$with_nth --nth=2..,.. --scheme=history --multi --no-multi-line" \
       "--no-wrap --wrap-sign='$wrap_tabs↳ ' --preview-wrap-sign='↳ ' --freeze-left=1" \
       '--bind="alt-t:change-with-nth(1,3..|3..|2..)"' \
       "--bind='alt-enter:execute-silent(unlink -- $no_reformat_flag &>/dev/null)+accept'" \
