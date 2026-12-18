@@ -71,7 +71,7 @@ func TestReadFromCommand(t *testing.T) {
 	}
 }
 
-func walkFiles(t *testing.T, roots ...string) []string {
+func walkFiles(t *testing.T, ignores []string, roots ...string) []string {
 	t.Helper()
 	var mu sync.Mutex
 	files := []string{}
@@ -81,11 +81,34 @@ func walkFiles(t *testing.T, roots ...string) []string {
 		files = append(files, filepath.FromSlash(string(data)))
 		return true
 	}, util.NewEventBox(), nil, false, false)
-	if !reader.readFiles(roots, walkerOpts{file: true, follow: true}, nil) {
+	if !reader.readFiles(roots, walkerOpts{file: true, follow: true}, ignores) {
 		t.Fatal("file walk failed")
 	}
 	slices.Sort(files)
 	return files
+}
+
+func TestReadFilesSkipMultiComponentOnMSYS(t *testing.T) {
+	// MSYS2 and Git Bash use '/' in walker paths even on Windows.
+	t.Setenv("MSYSTEM", "MINGW64")
+	root := t.TempDir()
+	for _, dir := range []string{"target/build", "target/keep", "build", "other/target/build", "nontarget/build"} {
+		path := filepath.Join(root, dir)
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "file.txt"), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		filepath.Join(root, "build", "file.txt"),
+		filepath.Join(root, "nontarget", "build", "file.txt"),
+		filepath.Join(root, "target", "keep", "file.txt"),
+	}
+	if files := walkFiles(t, []string{"target/build"}, root); !slices.Equal(files, want) {
+		t.Errorf("files = %v, want %v", files, want)
+	}
 }
 
 func TestReadFilesSymlinkAcrossRoots(t *testing.T) {
@@ -115,7 +138,7 @@ func TestReadFilesSymlinkAcrossRoots(t *testing.T) {
 		{[]string{app, frontend}, both},
 		{[]string{frontend, app}, both},
 	} {
-		if files := walkFiles(t, tc.roots...); !slices.Equal(files, tc.want) {
+		if files := walkFiles(t, nil, tc.roots...); !slices.Equal(files, tc.want) {
 			t.Errorf("roots = %v, files = %v, want %v", tc.roots, files, tc.want)
 		}
 	}
@@ -133,7 +156,7 @@ func TestReadFilesSkipsAncestorSymlinks(t *testing.T) {
 			t.Skipf("cannot create symlink: %v", err)
 		}
 	}
-	if files := walkFiles(t, project); !slices.Equal(files, []string{file}) {
+	if files := walkFiles(t, nil, project); !slices.Equal(files, []string{file}) {
 		t.Errorf("files = %v, want [%s]", files, file)
 	}
 }

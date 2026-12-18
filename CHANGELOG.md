@@ -20,6 +20,7 @@ CHANGELOG
     - This affected actions run when `wait` completed or was cancelled, and bindings for `result`, `result-final`, `load`, and `one`
     - Pressing Space in `seq 20 | fzf --bind 'space:last+reload-sync(seq 10)+wait+preview(echo {})'` now previews `10`
 - Fixed a crash in `wait+page-up` with `--track --wrap` when the `result` event was bound
+- Fixed `--walker-skip` ignoring multi-component patterns such as `target/build` on MSYS2 and Git Bash (#4995) (@PohpeDJH)
 - [fish] Fixed the default value of `nth` for CTRL-R (#4992)
 - [vim] Fixed `fzf#run` with a list source failing on Windows with Neovim 0.13 (#4988) (@DanSM-5)
 - [vim] Fixed two issues on Windows with Neovim 0.13

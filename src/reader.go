@@ -270,7 +270,7 @@ func trimPath(path string) string {
 func (r *Reader) readFiles(roots []string, opts walkerOpts, ignores []string) bool {
 	conf := fastwalk.Config{
 		Follow: opts.follow,
-		// Use forward slashes when running a Windows binary under WSL or MSYS
+		// Use forward slashes on Windows under MSYS2 or Git Bash.
 		ToSlash: fastwalk.DefaultToSlash(),
 		Sort:    fastwalk.SortFilesFirst,
 	}
@@ -286,11 +286,11 @@ func (r *Reader) readFiles(roots []string, opts walkerOpts, ignores []string) bo
 	ignoresFull := []string{}
 	ignoresSuffix := []string{}
 	sep := string(os.PathSeparator)
-	if _, ok := os.LookupEnv("MSYSTEM"); ok {
+	if conf.ToSlash {
 		sep = "/"
 	}
 	for _, ignore := range ignores {
-		if strings.ContainsRune(ignore, os.PathSeparator) {
+		if strings.Contains(ignore, sep) {
 			if strings.HasPrefix(ignore, sep) {
 				ignoresSuffix = append(ignoresSuffix, ignore)
 			} else {
