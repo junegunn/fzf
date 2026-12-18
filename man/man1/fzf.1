@@ -2377,6 +2377,19 @@ The initial loading of the input is also considered a search in progress, so
 \fBstart:wait\fR can be used to block until the input is fully loaded and
 searched.
 
+The list and the preview window are not updated while waiting, so that the
+results of the actions before \fBwait\fR are displayed together with the results
+of the actions after it. The info line is still updated. When the input is
+being streamed (the initial input, or \fBreload\fR), the list is still updated
+as items arrive.
+
+e.g.
+    \fB# Replace the list and the query, and move to the first match,
+    # in a single update. The current list is not shown filtered by
+    # '99' while the command is running.
+    seq 100 | fzf \-\-bind \\
+        'space:reload\-sync(seq 10000)+change\-query(99)+wait+first'\fR
+
 While waiting, user input is ignored, except for keys bound to \fBabort\fR or
 \fBcancel\fR (\fIctrl\-c\fR, \fIctrl\-g\fR, \fIctrl\-q\fR, and \fIesc\fR by
 default), which cancel the wait and discard the pending actions instead of

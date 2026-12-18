@@ -425,6 +425,7 @@ type Terminal struct {
 	pendingReqList       bool
 	filterSelection      bool
 	reading              bool
+	readingSync          bool // reading the output of reload-sync
 	running              *util.AtomicBool
 	failed               *string
 	jumping              jumpMode
@@ -6907,6 +6908,12 @@ func (t *Terminal) Loop() error {
 					case reqInfo:
 						info = true
 					case reqList:
+						// 'wait' groups the actions before it. Hold the list, and the
+						// focus event and the preview that follow, until it's over.
+						// Streamed input (initial load, 'reload') is still shown.
+						if t.wait.blocked && (!t.reading || t.readingSync) {
+							break
+						}
 						t.printList()
 						currentIndex := t.currentIndex()
 						if t.track.Current() && t.track.index != currentIndex {
@@ -7354,7 +7361,7 @@ func (t *Terminal) Loop() error {
 			if t.wait.blocked && !passthrough {
 				if a.t == actAbort || a.t == actCancel {
 					t.cancelWait()
-					req(reqPrompt, reqInfo)
+					req(reqPrompt, reqInfo, reqList)
 				}
 				return true
 			}
@@ -8671,6 +8678,7 @@ func (t *Terminal) Loop() error {
 					newCommand = &commandSpec{command, tempFiles}
 					reloadSync = a.t == actReloadSync
 					t.reading = true
+					t.readingSync = reloadSync
 
 					if len(t.idNth) > 0 {
 						t.trackSync = reloadSync

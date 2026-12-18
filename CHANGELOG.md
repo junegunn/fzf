@@ -10,6 +10,10 @@ CHANGELOG
       fzf --preview 'chafa --view-size ${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES} --align hcenter {}'
       ```
 - Fixed the preview window showing a scroll indicator after a full-height image when only blank lines or escape sequences follow it (e.g. `chafa -f iterm`)
+- `wait` now groups the actions before it: the list and the preview window are not updated until it completes (#4989)
+    - e.g. `seq 100 | fzf --bind 'space:reload-sync(seq 10000)+change-query(99)+wait+first'` shows the output of `seq 10000` filtered by `99`, with the cursor on the first match, in a single update
+    - Previously, the current list filtered by `99` was shown while the command was running, and the preview command was triggered for it
+    - The info line is still updated, and items from a streamed input (the initial input or `reload`) are still shown as they arrive
 - [fish] Fixed the default value of `nth` for CTRL-R (#4992)
 - [vim] Fixed `fzf#run` with a list source failing on Windows with Neovim 0.13 (#4988) (@DanSM-5)
 - [vim] Fixed two issues on Windows with Neovim 0.13
