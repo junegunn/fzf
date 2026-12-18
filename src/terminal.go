@@ -2217,6 +2217,12 @@ func (t *Terminal) UpdateList(result MatchResult) {
 			t.cy = count - min(count, t.maxItems()) + pos
 		}
 	}
+	// Actions after 'wait' and event handlers can read the current item
+	// before printList constrains the cursor. Preserve the position while
+	// tracking or 'wait' hides intermediate results.
+	if !t.trackBlocked && !t.waitHoldsList() {
+		t.vset(t.cy)
+	}
 	// Restore selections by id-nth key after reload completes
 	if !t.reading && t.pendingSelections != nil {
 		for i := 0; i < t.merger.Length() && len(t.pendingSelections) > 0; i++ {
@@ -6344,6 +6350,12 @@ func (t *Terminal) cancelWait() {
 	t.wait.pending = nil
 }
 
+// Hold the list, focus event and preview until 'wait' completes, except
+// when showing streamed input (initial load or 'reload').
+func (t *Terminal) waitHoldsList() bool {
+	return t.wait.blocked && (!t.reading || t.readingSync)
+}
+
 // Debounce visual feedback so quick searches don't cause flashing
 func (t *Terminal) waitFeedback() bool {
 	return t.wait.blocked && time.Since(t.wait.blockedAt) > progressMinDuration
@@ -6908,10 +6920,7 @@ func (t *Terminal) Loop() error {
 					case reqInfo:
 						info = true
 					case reqList:
-						// 'wait' groups the actions before it. Hold the list, and the
-						// focus event and the preview that follow, until it's over.
-						// Streamed input (initial load, 'reload') is still shown.
-						if t.wait.blocked && (!t.reading || t.readingSync) {
+						if t.waitHoldsList() {
 							break
 						}
 						t.printList()

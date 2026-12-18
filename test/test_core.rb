@@ -1231,6 +1231,21 @@ class TestCore < TestInteractive
     assert_equal '55', fzf_output
   end
 
+  def test_wait_action_preview_after_reload_sync
+    tmux.send_keys "seq 20 | #{FZF} --bind 'space:last+reload-sync(seq 10)+wait+preview(echo item={})'", :Enter
+    tmux.until { |lines| assert_equal 20, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' item=10 ' }
+  end
+
+  def test_wait_action_reload_sync_preserves_position
+    # The query matches only 11 of the old items while reload-sync is running.
+    tmux.send_keys %(seq 20 | #{fzf(:no_sort, "--bind 'space:last+reload-sync(sleep 0.2; seq 101 120)+change-query(1)+wait+accept'")}), :Enter
+    tmux.until { |lines| assert_equal 20, lines.match_count }
+    tmux.send_keys :Space
+    assert_equal '120', fzf_output
+  end
+
   def test_wait_action_trigger_join
     # A wait armed inside a triggered chord defers the remaining actions of
     # the outer binding as well
@@ -2197,7 +2212,7 @@ class TestCore < TestInteractive
   def test_track_nth_reload_async_no_match
     # With async reload, when tracked item is not found, cursor stays at
     # current position after stream completes
-    tmux.send_keys "printf 'alpha\\nbeta\\ngamma\\n' | #{FZF} --track --id-nth .. --bind 'ctrl-r:reload:sleep 1; printf \"delta\\nepsilon\\nzeta\\n\"'", :Enter
+    tmux.send_keys "printf 'alpha\\nbeta\\ngamma\\n' | #{FZF} --track --id-nth .. --bind 'ctrl-r:reload:echo delta; sleep 1; printf \"epsilon\\nzeta\\n\"'", :Enter
     tmux.until { |lines| assert_equal 3, lines.match_count }
     tmux.send_keys :Up
     tmux.until { |lines| assert_includes lines, '> beta' }
@@ -2264,10 +2279,10 @@ class TestCore < TestInteractive
       refute(lines.any? { it.include?('only match') })
       refute(lines.any? { it.include?('no match') })
     end
-    tmux.send_keys '0'
+    tmux.send_keys :Up, '0'
     tmux.until do |lines|
       assert_equal 1, lines.match_count
-      assert(lines.any? { it.include?('only match') })
+      assert_includes lines[1], ' 10 is the only match '
     end
     tmux.send_keys '0'
     tmux.until do |lines|
