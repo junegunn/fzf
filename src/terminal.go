@@ -2088,6 +2088,11 @@ func (t *Terminal) UpdateList(result MatchResult) {
 		if t.wait.blocked {
 			t.unblockWait()
 			wakeUp = len(t.wait.pending) > 0
+			if wakeUp {
+				// Render after the pending actions run, so that motions after
+				// 'wait' don't show the intermediate position
+				t.pendingReqList = true
+			}
 		}
 	}
 	prevIndex := minItem.Index()
