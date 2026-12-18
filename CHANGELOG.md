@@ -10,10 +10,16 @@ CHANGELOG
       fzf --preview 'chafa --view-size ${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES} --align hcenter {}'
       ```
 - Fixed the preview window showing a scroll indicator after a full-height image when only blank lines or escape sequences follow it (e.g. `chafa -f iterm`)
-- `wait` now groups the actions before it: the list and the preview window are not updated until it completes (#4989)
+- `wait` now groups list and preview updates for actions before and after it (#4989)
     - e.g. `seq 100 | fzf --bind 'space:reload-sync(seq 10000)+change-query(99)+wait+first'` shows the output of `seq 10000` filtered by `99`, with the cursor on the first match, in a single update
     - Previously, the current list filtered by `99` was shown while the command was running, and the preview command was triggered for it
     - The info line is still updated, and items from a streamed input (the initial input or `reload`) are still shown as they arrive
+    - Resizing the terminal or changing the layout while waiting for `reload-sync` preserves the displayed list and cursor position
+    - With `--track` and `--id-nth`, fzf keeps looking for the tracked item if you cancel `wait`
+- Fixed actions that use `{}` being skipped when the cursor was past the end of a shorter result list
+    - This affected actions run when `wait` completed or was cancelled, and bindings for `result`, `result-final`, `load`, and `one`
+    - Pressing Space in `seq 20 | fzf --bind 'space:last+reload-sync(seq 10)+wait+preview(echo {})'` now previews `10`
+- Fixed a crash in `wait+page-up` with `--track --wrap` when the `result` event was bound
 - [fish] Fixed the default value of `nth` for CTRL-R (#4992)
 - [vim] Fixed `fzf#run` with a list source failing on Windows with Neovim 0.13 (#4988) (@DanSM-5)
 - [vim] Fixed two issues on Windows with Neovim 0.13

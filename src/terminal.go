@@ -162,6 +162,18 @@ type waitState struct {
 	searching bool // a search is in progress or the input is still loading
 }
 
+// Keep the last displayed list available for full redraws while a new
+// result is hidden by 'wait' or tracking.
+type listState struct {
+	merger       *Merger
+	resultMerger *Merger
+	matchMap     map[int32]Result
+	selected     map[int32]selectedItem
+	raw          bool
+	cy           int
+	offset       int
+}
+
 type previewer struct {
 	version    int64
 	pending    bool // No output of the current version displayed yet
@@ -270,6 +282,8 @@ type runningCmd struct {
 
 // Terminal represents terminal input/output
 type Terminal struct {
+	listState
+	lastList             listState
 	initDelay            time.Duration
 	infoCommand          string
 	infoStyle            infoStyle
@@ -330,8 +344,6 @@ type Terminal struct {
 	subWordRubout        string
 	subWordNext          string
 	cx                   int
-	cy                   int
-	offset               int
 	xoffset              int
 	yanked               []rune
 	input                []rune
@@ -432,11 +444,7 @@ type Terminal struct {
 	jumpLabels           string
 	printer              func(string)
 	printsep             string
-	merger               *Merger
 	passMerger           *Merger
-	resultMerger         *Merger
-	matchMap             map[int32]Result
-	selected             map[int32]selectedItem
 	version              int64
 	revision             revision
 	bgVersion            int64
@@ -486,7 +494,6 @@ type Terminal struct {
 	setNativeLabel       func(string)
 	paneZoomer           paneZoomer
 	numLinesCache        map[int32]numLinesCacheValue
-	raw                  bool
 	lastActivity         time.Time
 }
 
@@ -1082,6 +1089,13 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 
 	em := EmptyMerger(revision{})
 	t := Terminal{
+		listState: listState{
+			merger:       em,
+			resultMerger: em,
+			matchMap:     make(map[int32]Result),
+			selected:     make(map[int32]selectedItem),
+			raw:          opts.Raw,
+		},
 		initDelay:          delay,
 		infoCommand:        opts.InfoCommand,
 		infoStyle:          opts.InfoStyle,
@@ -1106,8 +1120,6 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		subWordRubout:      subWordRubout,
 		subWordNext:        subWordNext,
 		cx:                 len(input),
-		cy:                 0,
-		offset:             0,
 		xoffset:            0,
 		yanked:             []rune{},
 		input:              input,
@@ -1174,7 +1186,6 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		withNthExpr:        opts.WithNthExpr,
 		withNthEnabled:     opts.WithNth != nil,
 		tabstop:            opts.Tabstop,
-		raw:                opts.Raw,
 		hasStartActions:    false,
 		hasResultActions:   false,
 		hasFocusActions:    false,
@@ -1190,11 +1201,7 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		proxyScript:        opts.ProxyScript,
 		setNativeLabel:     nativeLabelSetter(),
 		paneZoomer:         newPaneZoomer(),
-		merger:             em,
 		passMerger:         em,
-		resultMerger:       em,
-		matchMap:           make(map[int32]Result),
-		selected:           make(map[int32]selectedItem),
 		runningCmds:        util.NewConcurrentSet[*runningCmd](),
 		reqBox:             util.NewEventBox(),
 		initialPreviewOpts: opts.Preview,
@@ -2220,7 +2227,7 @@ func (t *Terminal) UpdateList(result MatchResult) {
 	// Actions after 'wait' and event handlers can read the current item
 	// before printList constrains the cursor. Preserve the position while
 	// tracking or 'wait' hides intermediate results.
-	if !t.trackBlocked && !t.waitHoldsList() {
+	if !t.listHeld() {
 		t.vset(t.cy)
 	}
 	// Restore selections by id-nth key after reload completes
@@ -2268,7 +2275,7 @@ func (t *Terminal) UpdateList(result MatchResult) {
 			}
 		}
 	}
-	updateList := !t.trackBlocked && !t.pendingReqList
+	updateList := !t.listHeld() && !t.pendingReqList
 	updatePrompt := (trackWasBlocked && !t.trackBlocked) || (waitWasBlocked && !t.wait.blocked)
 	t.mutex.Unlock()
 
@@ -4001,7 +4008,21 @@ func (t *Terminal) renderGapLine(line int, barRange [2]int, drawLine bool) {
 }
 
 func (t *Terminal) printList() {
+	if t.listHeld() {
+		if t.lastList.merger == nil {
+			return
+		}
+		// A resize or layout change still needs to repaint the list. Constrain
+		// the displayed position without moving the cursor for pending actions.
+		current := t.listState
+		t.listState = t.lastList
+		defer func() {
+			t.listState = current
+			t.clearNumLinesCache()
+		}()
+	}
 	t.constrain()
+	t.lastList = t.listState
 	barLength, barStart := t.getScrollbar()
 
 	maxy := t.maxItems() - 1
@@ -6350,10 +6371,10 @@ func (t *Terminal) cancelWait() {
 	t.wait.pending = nil
 }
 
-// Hold the list, focus event and preview until 'wait' completes, except
-// when showing streamed input (initial load or 'reload').
-func (t *Terminal) waitHoldsList() bool {
-	return t.wait.blocked && (!t.reading || t.readingSync)
+// While waiting, keep showing streamed input (initial load or 'reload')
+// unless we're still looking for the tracked item.
+func (t *Terminal) listHeld() bool {
+	return t.trackBlocked || t.wait.blocked && (!t.reading || t.readingSync)
 }
 
 // Debounce visual feedback so quick searches don't cause flashing
@@ -6920,7 +6941,7 @@ func (t *Terminal) Loop() error {
 					case reqInfo:
 						info = true
 					case reqList:
-						if t.waitHoldsList() {
+						if t.listHeld() {
 							break
 						}
 						t.printList()
@@ -6930,7 +6951,7 @@ func (t *Terminal) Loop() error {
 							info = true
 						}
 						focusChanged := focusedIndex != currentIndex
-						if (t.hasFocusActions || t.infoCommand != "") && !t.trackBlocked && t.updateFocus() {
+						if (t.hasFocusActions || t.infoCommand != "") && t.updateFocus() {
 							t.eventChan <- tui.Focus.AsEvent()
 							if t.infoCommand != "" {
 								info = true
@@ -7366,19 +7387,22 @@ func (t *Terminal) Loop() error {
 			// swallowed paste-end would leave t.pasting set forever).
 			passthrough := inBgCallback || a.t == actAsync ||
 				a.t == actBracketedPasteBegin || a.t == actBracketedPasteEnd
-			// When wait-blocked, only allow abort/cancel
-			if t.wait.blocked && !passthrough {
+			// Tracking also allows actions that disable it. If both blocks
+			// are active, abort/cancel releases only 'wait'.
+			untrack := a.t == actToggleTrack || a.t == actToggleTrackCurrent || a.t == actUntrackCurrent
+			if !passthrough && (t.wait.blocked || t.trackBlocked && !untrack) {
 				if a.t == actAbort || a.t == actCancel {
-					t.cancelWait()
-					req(reqPrompt, reqInfo, reqList)
-				}
-				return true
-			}
-			// When track-blocked, only allow abort/cancel and track-disabling actions
-			if t.trackBlocked && !passthrough && a.t != actToggleTrack && a.t != actToggleTrackCurrent && a.t != actUntrackCurrent {
-				if a.t == actAbort || a.t == actCancel {
-					t.unblockTrack()
+					if t.wait.blocked {
+						t.cancelWait()
+					} else {
+						t.unblockTrack()
+					}
 					req(reqPrompt, reqInfo)
+					if !t.trackBlocked {
+						// The rest of this binding runs before the redraw.
+						t.vset(t.cy)
+						req(reqList)
+					}
 				}
 				return true
 			}
@@ -8082,7 +8106,10 @@ func (t *Terminal) Loop() error {
 					break
 				}
 
-				// But in multi-line mode, we need to carefully limit the amount of
+				// Tracking can leave the offset outside the new list until redraw.
+				t.constrain()
+
+				// In multi-line mode, we need to carefully limit the amount of
 				// vertical movement so that items are not skipped. In order to do
 				// this, we calculate the minimum or maximum offset based on the
 				// direction of the movement and the number of lines of the items

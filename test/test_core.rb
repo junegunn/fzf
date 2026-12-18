@@ -1246,6 +1246,51 @@ class TestCore < TestInteractive
     assert_equal '120', fzf_output
   end
 
+  def test_wait_action_page_up_with_tracking
+    # Tracking moves 12 from row 12 to row 2 before the first redraw.
+    tmux.send_keys %(seq 20 | #{fzf(:track, :wrap, :no_sort, "--bind 'space:pos(12)+change-query(2)+wait+page-up+accept'")}), :Enter
+    tmux.until { |lines| assert_equal 20, lines.match_count }
+    tmux.send_keys :Space
+    assert_equal '20', fzf_output
+  end
+
+  def test_wait_action_cancel_current_item
+    tmux.send_keys "seq 20 | #{FZF} --no-sort --bind 'space:last+reload-sync(sleep 5)+change-query(1)+wait+first,ctrl-c:cancel+transform-header(echo item={})'", :Enter
+    tmux.until { |lines| assert_equal 20, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('11/20 (..)') }
+    tmux.send_keys 'C-c'
+    tmux.until { |lines| assert lines.any_include?('item=19') }
+  end
+
+  def test_wait_action_cancel_while_tracking
+    tmux.send_keys "seq 2 | #{FZF} --track --id-nth .. --bind 'space:reload(echo 101; sleep 1; echo 102)+wait+first'", :Enter
+    tmux.until { |lines| assert_equal 2, lines.match_count }
+    tmux.send_keys :Up
+    tmux.until { |lines| assert_includes lines, '> 2' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('1/1 +T* (..)') }
+    tmux.send_keys 'C-c'
+    # Cancelling wait must leave tracking blocked until the reload completes.
+    tmux.until { |lines| assert_includes lines, '> 102' }
+  end
+
+  def test_wait_action_resize_during_reload_sync
+    reload = "until [ -f #{tempname} ]; do sleep 0.05; done; seq 101 120"
+    tmux.send_keys "seq 20 | #{FZF} --no-sort --bind 'space:last+reload-sync(#{reload})+change-query(1)+wait'", :Enter
+    tmux.until { |lines| assert_includes lines, '> 1' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('11/20 (..)') }
+    assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '80', '-y', '30')
+    tmux.until do |lines|
+      assert_equal 30, lines.length
+      assert_equal '> 1', lines[-3]
+      assert_includes lines, '  20'
+    end
+    FileUtils.touch(tempname)
+    tmux.until { |lines| assert_includes lines, '> 120' }
+  end
+
   def test_wait_action_trigger_join
     # A wait armed inside a triggered chord defers the remaining actions of
     # the outer binding as well
@@ -1586,8 +1631,8 @@ class TestCore < TestInteractive
   end
 
   def test_focus_event_after_async_reload_id_nth
-    # No focus event for the items shown before the tracked item arrives.
-    # 'result' binding makes fzf redraw the list while blocked.
+    # No focus event before the tracked item arrives, even when a 'result'
+    # binding requests a redraw while blocked.
     tmux.send_keys %(printf '1 a\\n2 b\\n' | #{FZF} --track --id-nth 1 --bind 'result:change-footer(R)' --bind 'focus:execute-silent(echo {} >> #{tempname})' --bind 'ctrl-r:reload(printf "0 x\\n"; sleep 1; printf "1 aa\\n2 bb\\n")'), :Enter
     tmux.until { |lines| assert_includes lines, '> 1 a' }
     assert_focus_log(['1 a'])
