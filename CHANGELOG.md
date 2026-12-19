@@ -21,6 +21,8 @@ CHANGELOG
     - Pressing Space in `seq 20 | fzf --bind 'space:last+reload-sync(seq 10)+wait+preview(echo {})'` now previews `10`
 - Fixed a crash in `wait+page-up` with `--track --wrap` when the `result` event was bound
 - Fixed `--walker-skip` ignoring multi-component patterns such as `target/build` on MSYS2 and Git Bash (#4995) (@PohpeDJH)
+- Fixed `{f}`, `{+f}`, and other file placeholders failing when the temporary file path contains spaces or shell metacharacters (#4980)
+    - fzf now quotes the path automatically. If you already quote the placeholder, remove the surrounding quotes or use the `r` flag (e.g. `{+rf}`) to get the unquoted path.
 - [fish] Fixed the default value of `nth` for CTRL-R (#4992)
 - [vim] Fixed `fzf#run` with a list source failing on Windows with Neovim 0.13 (#4988) (@DanSM-5)
 - [vim] Fixed two issues on Windows with Neovim 0.13

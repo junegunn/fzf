@@ -212,6 +212,18 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], ' foo barbar foobarfoo0101 ' }
   end
 
+  def test_preview_file_quoting
+    Dir.mktmpdir do |dir|
+      tmpdir = File.join(dir, "fzf's temp files")
+      Dir.mkdir(tmpdir)
+      tmux.send_keys %(echo foo bar | TMPDIR=#{tmpdir.shellescape} #{FZF} --preview 'cat {f} "{+rf1}"'), :Enter
+      tmux.until do |lines|
+        assert_includes lines[1], ' foo bar '
+        assert_includes lines[2], ' foo '
+      end
+    end
+  end
+
   def test_preview_q_no_match
     tmux.send_keys %(: | #{FZF} --preview 'echo foo {q} foo'), :Enter
     tmux.until { |lines| assert_equal 0, lines.match_count }

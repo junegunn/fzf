@@ -937,10 +937,10 @@ Use it with caution as unquoted output can lead to broken commands.
 When using a field index expression, leading and trailing whitespace is stripped
 from the replacement string. To preserve the whitespace, use the \fBs\fR flag.
 
-A placeholder expression with \fBf\fR flag is replaced to the path of
-a temporary file that holds the evaluated list. This is useful when you
-pass a large number of items and the length of the evaluated string may
-exceed \fBARG_MAX\fR.
+A placeholder expression with the \fBf\fR flag expands to the quoted path of
+a temporary file that holds the evaluated list. This is useful when the list
+is large enough to exceed \fBARG_MAX\fR. The items in the file are unquoted.
+Add the \fBr\fR flag (e.g. \fB{+rf}\fR) for an unquoted path.
 
 e.g.
      \fB# See the sum of all the matched numbers

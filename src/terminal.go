@@ -44,7 +44,7 @@ cases for example.
 	\\?(?:                                      # escaped type
 	    {\+?s?f?r?RANGE(?:,RANGE)*}             # token type
 	    {q[:s?RANGE]}                           # query type
-	    |{\+?n?f?}                              # item type (notice no mandatory element inside brackets)
+	    |{[+*]?n?f?r?}                          # item type (r requires f when used with n)
 	)
 	RANGE = (?:
 	    (?:-?[0-9]+)?\.\.(?:-?[0-9]+)?          # ellipsis syntax for token range (x..y)
@@ -78,7 +78,8 @@ const blockDuration = 1 * time.Second
 const maxCurrentItemEnvSize = 64 * 1024
 
 func init() {
-	placeholder = regexp.MustCompile(`\\?(?:{[+*sfr]*[0-9,-.]*}|{q(?::s?[0-9,-.]+)?}|{fzf:(?:query|action|prompt)}|{[+*]?f?nf?})`)
+	// Accept n, f and r in any order without matching shell variables like ${nr}.
+	placeholder = regexp.MustCompile(`\\?(?:{[+*sfr]*[0-9,-.]*}|{q(?::s?[0-9,-.]+)?}|{fzf:(?:query|action|prompt)}|{[+*]?(?:f?nf?|rnf|rfn|nrf|nfr|frn|fnr)})`)
 	whiteSuffix = regexp.MustCompile(`\s*$`)
 	offsetComponentRegex = regexp.MustCompile(`([+-][0-9]+)|(-?/[1-9][0-9]*)`)
 	offsetTrimCharsRegex = regexp.MustCompile(`[^0-9/+-]`)
@@ -5900,7 +5901,10 @@ func replacePlaceholder(params replacePlaceholderParams) (string, []string) {
 		if flags.file {
 			file := WriteTemporaryFile(replacements, params.printsep)
 			tempFiles = append(tempFiles, file)
-			return file
+			if flags.raw {
+				return file
+			}
+			return params.executor.QuoteEntry(file)
 		}
 		return strings.Join(replacements, " ")
 	})
