@@ -138,24 +138,20 @@ function fzf_key_bindings
     set -l -- command_line (commandline)
     set -l -- cursor_line (commandline --line)
 
-    # Set the long form of command time format
+    # Set the time format of command prefix (customizable by user variable)
     if test -n "$FZF_CTRL_R_TIMEFORMAT"; and set -l prefix (builtin history -n 1 --show-time="$FZF_CTRL_R_TIMEFORMAT %t" | string split -f 1 -m 1 \t)
         set -f timeformat_length (string length -- "$prefix")
     else
-      set -f FZF_CTRL_R_TIMEFORMAT '%F %T'
-      set -f timeformat_length 19
+      set -f FZF_CTRL_R_TIMEFORMAT '%s'
+      set -f timeformat_length 10
     end
 
-    # Set the short form of command time format
-    if test -n "$FZF_CTRL_R_TIMEFORMAT_SHORT"; and set -l prefix_short (builtin history -n 1 --show-time="$FZF_CTRL_R_TIMEFORMAT_SHORT %t" | string split -f 1 -m 1 \t)
-        set -f timeformat_short_length (string length -- "$prefix_short")
-    else
-      set -f FZF_CTRL_R_TIMEFORMAT_SHORT '%s'
-      set -f timeformat_short_length 10
-    end
+    # Set the time format of the highlighted command in preview
+    set -l FZF_CTRL_R_TIMEFORMAT_PREVIEW '%F %T'
+    set -l timeformat_preview_length 19
 
     # If formats match, don't switch to the same format twice
-    if string match -q -- "$FZF_CTRL_R_TIMEFORMAT" "$FZF_CTRL_R_TIMEFORMAT_SHORT"
+    if string match -q -- "$FZF_CTRL_R_TIMEFORMAT" "$FZF_CTRL_R_TIMEFORMAT_PREVIEW"
       set -f change_with_nth '3..|2..'
     else
       set -f change_with_nth '1,3..|3..|2..'
@@ -163,7 +159,7 @@ function fzf_key_bindings
 
     # Set the history list command
     set -l -- FZF_CTRL_R_COMMAND 'builtin history --null' \
-      '--show-time=(set_color $fish_color_comment 2>/dev/null; or set_color normal)"$FZF_CTRL_R_TIMEFORMAT%t$FZF_CTRL_R_TIMEFORMAT_SHORT%t"(set_color normal)'
+      '--show-time=(set_color $fish_color_comment 2>/dev/null; or set_color normal)"$FZF_CTRL_R_TIMEFORMAT_PREVIEW%t$FZF_CTRL_R_TIMEFORMAT%t"(set_color normal)'
 
     # Fish 4.3.3+: Enable syntax highlighting colors of commands in history list
     test "$v[1]" -gt 4 -o \( "$v[1]" -eq 4 -a \( "$v[2]" -gt 3 -o \( "$v[2]" -eq 3 -a -n "$v[3]" -a "$v[3]" -ge 3 \) \) \)
@@ -174,13 +170,13 @@ function fzf_key_bindings
     set -l -- f (status function)
 
     # Output the optimal value of `with-nth` according to the available columns
-    function $f.with_nth -a long_prefix_length short_prefix_length
+    function $f.with_nth -a preview_time_length prefix_time_length
       set -l -- columns (string match -r -- '^\\d+$' "$FZF_COLUMNS")
       or set -- columns $COLUMNS
 
-      if test "$columns" -gt (math 90 + $long_prefix_length)
+      if test "$columns" -gt (math 100 + $preview_time_length)
         echo -- 1,3..
-      else if test "$columns" -gt (math 100 + $short_prefix_length)
+      else if test "$columns" -gt (math 90 + $prefix_time_length)
         echo -- 2..
       else
         echo -- 3..
@@ -230,34 +226,31 @@ function fzf_key_bindings
       end
     )
 
-    # Set the initial value of `with-nth` from user settings or terminal size
-    set -l with_nth (string match -rga -- '--with-nth[= ]([1-9n,.{}]+)' "$FZF_CTRL_R_OPTS")[-1]
-    or set with_nth ($f.with_nth $timeformat_length $timeformat_short_length)
-
     # Set tabstop length - use user value if set
     set -l tabstop (string match -rga -- '--tabstop[= ](?:0*)(\\d+)' "$FZF_DEFAULT_OPTS $FZF_CTRL_R_OPTS")[-1]
     or set tabstop 4
 
-    # The tab characters required to align wrapped list commands
-    switch $with_nth;
-      case 1,3..; set -f prefix_length $timeformat_length
-      case 2..; set -f prefix_length $timeformat_short_length
-      case '*'; set -f prefix_length 0
-    end
-    set -l wrap_tabs (string repeat -Nn (math "ceil($prefix_length / $tabstop)") \t)
-
-    # Store the definitions of subshell functions, so that they can be made
-    # available when fzf executes shell commands, and then erase them.
-    set -l -- function_names (functions | string match -- "$f.*")
-    set -l -- subshell_functions (string escape -n -- (functions $function_names | string collect))
-    functions --erase $function_names
-
     # Create local copy for prepending extra options
     set -la -- FZF_CTRL_R_OPTS
 
-    # Set prefix transform on resize unless `with-nth` is set by user
-    string match -qr -- '--with-nth[= ]' "$FZF_CTRL_R_OPTS"
-    or set -p -- FZF_CTRL_R_OPTS "--bind='load,resize:+transform-with-nth($f.with_nth $timeformat_length $timeformat_short_length)'"
+    # Set the initial value of `with-nth`, and enable transform on resize when
+    # not overriden by user settings.
+    if not set -l with_nth (string match -rga -- '--with-nth[= ]([1-9n,.{}]+)' "$FZF_CTRL_R_OPTS")[-1]
+      if set -gq FZF_CTRL_R_TIMEFORMAT
+        set with_nth '2..'
+      else
+        set with_nth ($f.with_nth $timeformat_preview_length $timeformat_length)
+        set -p FZF_CTRL_R_OPTS "--bind='load,resize:+transform-with-nth($f.with_nth $timeformat_preview_length $timeformat_length)'"
+      end
+    end
+
+    # The tab characters required to align wrapped list commands
+    switch $with_nth;
+      case 1,3..; set -f prefix_length $timeformat_preview_length
+      case 2..; set -f prefix_length $timeformat_length
+      case '*'; set -f prefix_length 0
+    end
+    set -l wrap_tabs (string repeat -Nn (math "ceil($prefix_length / $tabstop)") \t)
 
     # Set preview options unless a preview command is already set by user
     string match -qr -- '--preview[= ]' "$FZF_CTRL_R_OPTS"
@@ -270,6 +263,12 @@ function fzf_key_bindings
     # for flagging the reformat action.
     set -l -- delete_file (mktemp); or return 1
     set -l -- no_reformat_flag (mktemp); or return 1
+
+    # Store the definitions of subshell functions, so that they can be made
+    # available when fzf executes shell commands, and then erase them.
+    set -l -- function_names (functions | string match -- "$f.*")
+    set -l -- subshell_functions (string escape -n -- (functions $function_names | string collect))
+    functions --erase $function_names
 
     # Finalize fzf options
     set -lx -- FZF_DEFAULT_OPTS (__fzf_defaults '' \
