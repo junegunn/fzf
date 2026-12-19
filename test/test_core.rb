@@ -1291,6 +1291,18 @@ class TestCore < TestInteractive
     tmux.until { |lines| assert_includes lines, '> 120' }
   end
 
+  def test_wait_action_hide_header
+    tmux.send_keys "seq 3 | #{FZF} --header HEADER --bind 'space:last+hide-header+reload-sync(cat #{FIFONAME})+wait'", :Enter
+    tmux.until { |lines| assert_equal '> 1', lines[-4] }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[-2], '3/3 (..)'
+      assert_equal '> 1', lines[-3]
+    end
+    File.write(FIFONAME, "101\n102\n103\n")
+    tmux.until { |lines| assert_includes lines, '> 103' }
+  end
+
   def test_wait_action_trigger_join
     # A wait armed inside a triggered chord defers the remaining actions of
     # the outer binding as well
@@ -1348,6 +1360,21 @@ class TestCore < TestInteractive
     tmux.until { |lines| refute lines.any_include?('(..)') }
     tmux.send_keys 'C-t'
     assert_equal %w[ctrl-t 1], fzf_output_lines
+  end
+
+  def test_track_blocked_expect
+    tmux.send_keys %(seq 3 | #{fzf(:track, '--id-nth .. --expect enter', "--bind 'space:reload(echo 101; sleep 5),result:ignore'")}), :Enter
+    tmux.until { |lines| assert_includes lines, '> 1' }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[-2], '1/1 +T*'
+      assert_includes lines, '> 1'
+    end
+    # Ignore Enter until Ctrl-C releases the list and 101 is visible.
+    tmux.send_keys :Enter, 'C-c'
+    tmux.until(timeout: 3) { |lines| assert_includes lines, '> 101' }
+    tmux.send_keys :Enter
+    assert_equal %w[enter 101], fzf_output_lines
   end
 
   def test_track_blocked_bg_transform

@@ -284,6 +284,7 @@ type runningCmd struct {
 type Terminal struct {
 	listState
 	lastList             listState
+	lastListHeight       int
 	initDelay            time.Duration
 	infoCommand          string
 	infoStyle            infoStyle
@@ -2646,6 +2647,7 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 	height := screenHeight - marginInt[0] - marginInt[2]
 
 	t.prevLines = make([]itemLine, max(1, screenHeight))
+	t.lastListHeight = -1
 	if t.border != nil && redrawBorder {
 		t.border = nil
 	}
@@ -4025,7 +4027,8 @@ func (t *Terminal) printList() {
 	t.lastList = t.listState
 	barLength, barStart := t.getScrollbar()
 
-	maxy := t.maxItems() - 1
+	t.lastListHeight = t.maxItems()
+	maxy := t.lastListHeight - 1
 	count := t.merger.Length() - t.offset
 
 	// Start line
@@ -6942,6 +6945,11 @@ func (t *Terminal) Loop() error {
 						info = true
 					case reqList:
 						if t.listHeld() {
+							// Repaint the saved list if the window was recreated or
+							// the input or header changed the space available to it.
+							if t.lastListHeight != t.maxItems() {
+								t.printList()
+							}
 							break
 						}
 						t.printList()
@@ -7253,8 +7261,8 @@ func (t *Terminal) Loop() error {
 		}
 
 		t.mutex.Lock()
-		// Ignore --expect keys while wait-blocked like the rest of the input
-		if !t.wait.blocked {
+		// Ignore --expect keys while wait or tracking blocks input.
+		if !t.wait.blocked && !t.trackBlocked {
 			for key, ret := range t.expect {
 				if keyMatch(key, event) {
 					t.pressed = ret

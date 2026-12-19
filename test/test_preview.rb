@@ -618,6 +618,20 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines, '/1/1/' }
   end
 
+  def test_change_preview_window_during_wait
+    actions = "change-preview-window(left)+reload-sync(cat #{FIFONAME})+change-query(2)+wait+last"
+    tmux.send_keys "seq 3 | #{FZF} --preview 'echo {} >> #{tempname}; echo item={}' --bind 'space:#{actions}'", :Enter
+    tmux.until { |lines| assert_includes lines[1], ' item=1 ' }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[-2], '1/3 (..)'
+      assert_includes lines[-3], '│ > 1'
+    end
+    File.write(FIFONAME, "200\n205\n")
+    tmux.until { |lines| assert_includes lines[1], ' item=205 ' }
+    assert_equal %w[1 205], File.readlines(tempname, chomp: true)
+  end
+
   def reveal_preview_during_wait(actions, count)
     assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '80', '-y', '24')
     tmux.send_keys "seq 3 | #{FZF} --preview 'echo {} >> #{tempname}; echo item={}' --preview-window 'right,50%,<50(hidden)' --bind 'space:#{actions}'", :Enter
