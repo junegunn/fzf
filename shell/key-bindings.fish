@@ -234,7 +234,7 @@ function fzf_key_bindings
     set -la -- FZF_CTRL_R_OPTS
 
     # Set the initial value of `with-nth`, and enable transform on resize when
-    # not overriden by user settings.
+    # not overridden by user settings.
     if not set -l with_nth (string match -rga -- '--with-nth[= ]([1-9n,.{}]+)' "$FZF_CTRL_R_OPTS")[-1]
       if set -gq FZF_CTRL_R_TIMEFORMAT
         set with_nth '2..'
