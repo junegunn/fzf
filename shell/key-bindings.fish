@@ -138,9 +138,32 @@ function fzf_key_bindings
     set -l -- command_line (commandline)
     set -l -- cursor_line (commandline --line)
 
+    # Set the long form of command time format
+    if test -n "$FZF_CTRL_R_TIMEFORMAT"; and set -l prefix (builtin history -n 1 --show-time="$FZF_CTRL_R_TIMEFORMAT %t" | string split -f 1 -m 1 \t)
+        set -f timeformat_length (string length -- "$prefix")
+    else
+      set -f FZF_CTRL_R_TIMEFORMAT '%F %T'
+      set -f timeformat_length 19
+    end
+
+    # Set the short form of command time format
+    if test -n "$FZF_CTRL_R_TIMEFORMAT_SHORT"; and set -l prefix_short (builtin history -n 1 --show-time="$FZF_CTRL_R_TIMEFORMAT_SHORT %t" | string split -f 1 -m 1 \t)
+        set -f timeformat_short_length (string length -- "$prefix_short")
+    else
+      set -f FZF_CTRL_R_TIMEFORMAT_SHORT '%s'
+      set -f timeformat_short_length 10
+    end
+
+    # If formats match, don't switch to the same format twice
+    if string match -q -- "$FZF_CTRL_R_TIMEFORMAT" "$FZF_CTRL_R_TIMEFORMAT_SHORT"
+      set -f change_with_nth '3..|2..'
+    else
+      set -f change_with_nth '1,3..|3..|2..'
+    end
+
     # Set the history list command
     set -l -- FZF_CTRL_R_COMMAND 'builtin history --null' \
-      '--show-time=(set_color $fish_color_comment 2>/dev/null; or set_color normal)"%F %T%t%s%t"(set_color normal)'
+      '--show-time=(set_color $fish_color_comment 2>/dev/null; or set_color normal)"$FZF_CTRL_R_TIMEFORMAT%t$FZF_CTRL_R_TIMEFORMAT_SHORT%t"(set_color normal)'
 
     # Fish 4.3.3+: Enable syntax highlighting colors of commands in history list
     test "$v[1]" -gt 4 -o \( "$v[1]" -eq 4 -a \( "$v[2]" -gt 3 -o \( "$v[2]" -eq 3 -a -n "$v[3]" -a "$v[3]" -ge 3 \) \) \)
@@ -151,13 +174,13 @@ function fzf_key_bindings
     set -l -- f (status function)
 
     # Output the optimal value of `with-nth` according to the available columns
-    function $f.with_nth
+    function $f.with_nth -a long_prefix_length short_prefix_length
       set -l -- columns (string match -r -- '^\\d+$' "$FZF_COLUMNS")
       or set -- columns $COLUMNS
 
-      if test "$columns" -gt 120
+      if test "$columns" -gt (math 90 + $long_prefix_length)
         echo -- 1,3..
-      else if test "$columns" -gt 100
+      else if test "$columns" -gt (math 100 + $short_prefix_length)
         echo -- 2..
       else
         echo -- 3..
@@ -166,18 +189,14 @@ function fzf_key_bindings
 
     # Output the show or hide preview option, according to the terminal size,
     # the type of highlighted command, and selection count.
-    function $f.transform_preview
-      switch $FZF_WITH_NTH;
-        case 1,3..; set -f -- hidden_columns 8
-        case 2..; set -f -- hidden_columns 16
-        case 3..; set -f -- hidden_columns 28
-        case '*'; return 1
-      end
+    function $f.transform_preview -a fzf_tabstop
+      set -l command_length (string split -f (string trim -c . $FZF_WITH_NTH | string replace '2' '2,3') -m 2 -- \t "$FZF_CURRENT_ITEM" | string length)
 
-      set -l -- command_length (math (string length -- $FZF_CURRENT_ITEM) - $hidden_columns)
-      set -l -- command_count (string collect -- $FZF_CURRENT_ITEM | fish_indent | count)
+      set -l required_columns (math "ceil($command_length[1] / $fzf_tabstop) x $fzf_tabstop + 3 + $command_length[2]")
 
-      if test "$FZF_COLUMNS" -gt 88 -a \( "$FZF_SELECT_COUNT" -gt 0 -o \( -z "$FZF_WRAP" -a $command_length -gt $FZF_COLUMNS \) -o $command_count -gt 1 \)
+      set -l lines_count (string collect -- $FZF_CURRENT_ITEM | fish_indent | count)
+
+      if test "$FZF_COLUMNS" -gt 88 -a \( "$FZF_SELECT_COUNT" -gt 0 -o \( -z "$FZF_WRAP" -a $required_columns -gt $FZF_COLUMNS \) -o $lines_count -gt 1 \)
         echo show-preview
       else
         echo hide-preview
@@ -211,30 +230,39 @@ function fzf_key_bindings
       end
     )
 
-    # The number of prepended wrap sign tabs, and initial value of `with-nth`
-    set -l -- with_nth ($f.with_nth)
+    # Set the initial value of `with-nth` from user settings or terminal size
+    set -l with_nth (string match -rga -- '--with-nth[= ]([1-9n,.{}]+)' "$FZF_CTRL_R_OPTS")[-1]
+    or set with_nth ($f.with_nth $timeformat_length $timeformat_short_length)
+
+    # Set tabstop length - use user value if set
+    set -l tabstop (string match -rga -- '--tabstop[= ](?:0*)(\\d+)' "$FZF_DEFAULT_OPTS $FZF_CTRL_R_OPTS")[-1]
+    or set tabstop 4
+
+    # The tab characters required to align wrapped list commands
     switch $with_nth;
-      case 1,3..; set -f -- wrap_tabs \t\t\t\t\t
-      case 2..; set -f -- wrap_tabs \t\t\t
-      case 3..; set -f -- wrap_tabs
+      case 1,3..; set -f prefix_length $timeformat_length
+      case 2..; set -f prefix_length $timeformat_short_length
+      case '*'; set -f prefix_length 0
     end
+    set -l wrap_tabs (string repeat -Nn (math "ceil($prefix_length / $tabstop)") \t)
 
     # Store the definitions of subshell functions, so that they can be made
     # available when fzf executes shell commands, and then erase them.
-    set -l -- subshell_functions (string escape -n -- (functions (functions | string match -- "$f.*") | string collect))
-    functions --erase (functions | string match -- "$f.*")
+    set -l -- function_names (functions | string match -- "$f.*")
+    set -l -- subshell_functions (string escape -n -- (functions $function_names | string collect))
+    functions --erase $function_names
 
     # Create local copy for prepending extra options
     set -la -- FZF_CTRL_R_OPTS
 
     # Set prefix transform on resize unless `with-nth` is set by user
     string match -qr -- '--with-nth[= ]' "$FZF_CTRL_R_OPTS"
-    or set -p -- FZF_CTRL_R_OPTS "--bind='resize:+transform-with-nth($f.with_nth)'"
+    or set -p -- FZF_CTRL_R_OPTS "--bind='load,resize:+transform-with-nth($f.with_nth $timeformat_length $timeformat_short_length)'"
 
     # Set preview options unless a preview command is already set by user
     string match -qr -- '--preview[= ]' "$FZF_CTRL_R_OPTS"
     or set -p -- FZF_CTRL_R_OPTS \
-      "--bind='focus,multi,resize:bg-transform:$f.transform_preview'" \
+      "--bind='focus,multi,resize:bg-transform:$f.transform_preview $tabstop'" \
       "--preview='$f.preview {+sf3..} $preview_color_args'" \
       "--preview-window='right,50%,wrap-word,follow,info,hidden'"
 
@@ -247,11 +275,11 @@ function fzf_key_bindings
     set -lx -- FZF_DEFAULT_OPTS (__fzf_defaults '' \
       "--with-nth=$with_nth --nth=2..,.. --scheme=history --multi --no-multi-line" \
       "--no-wrap --wrap-sign='$wrap_tabs↳ ' --preview-wrap-sign='↳ ' --freeze-left=1" \
-      '--bind="alt-t:change-with-nth(1,3..|3..|2..)"' \
+      "--bind='alt-t:change-with-nth($change_with_nth)'" \
       "--bind='alt-enter:execute-silent(unlink -- $no_reformat_flag &>/dev/null)+accept'" \
       "--bind='shift-delete:execute-silent(cat {+sf3..} >>$delete_file)+exclude-multi'" \
       "--bind=ctrl-r:toggle-sort,alt-r:toggle-raw --highlight-line $FZF_CTRL_R_OPTS" \
-      '--accept-nth=3.. --delimiter="\t" --tabstop=4 --ansi --read0 --print0' \
+      "--accept-nth=3.. --delimiter='\t' --tabstop=$tabstop --ansi --read0 --print0" \
       '--with-shell='(string escape -n -- (status fish-path)" -C $subshell_functions -c"))
 
     # Options file is already processed by __fzf_defaults
