@@ -4,7 +4,7 @@ GEM
     ast (2.4.2)
     json (2.19.9)
     language_server-protocol (3.17.0.3)
-    minitest (5.25.4)
+    minitest (5.26.1)
     parallel (1.26.3)
     parser (3.3.7.0)
       ast (~> 2.4.1)
@@ -38,7 +38,7 @@ PLATFORMS
   ruby
 
 DEPENDENCIES
-  minitest (= 5.25.4)
+  minitest (= 5.26.1)
   rubocop (= 1.71.0)
   rubocop-minitest (= 0.36.0)
   rubocop-performance (= 1.23.1)
