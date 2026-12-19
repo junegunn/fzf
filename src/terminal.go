@@ -7019,7 +7019,12 @@ func (t *Terminal) Loop() error {
 							t.fullRedraw()
 						}
 						if wasHidden && t.hasPreviewWindow() {
-							refreshPreview(t.previewOpts.command)
+							if t.listHeld() {
+								// Refresh on the next reqList even if focus hasn't changed.
+								version = -1
+							} else {
+								refreshPreview(t.previewOpts.command)
+							}
 						}
 						if req == reqResize && t.hasResizeActions {
 							t.eventChan <- tui.Resize.AsEvent()
@@ -7156,6 +7161,13 @@ func (t *Terminal) Loop() error {
 			if isTerminalEvent(event) {
 				looping = false
 			}
+		}
+	}
+	resumeList := func() {
+		if !t.listHeld() {
+			// The rest of this binding runs before the redraw.
+			t.vset(t.cy)
+			req(reqList)
 		}
 	}
 
@@ -7398,13 +7410,13 @@ func (t *Terminal) Loop() error {
 						t.unblockTrack()
 					}
 					req(reqPrompt, reqInfo)
-					if !t.trackBlocked {
-						// The rest of this binding runs before the redraw.
-						t.vset(t.cy)
-						req(reqList)
-					}
+					resumeList()
 				}
 				return true
+			}
+			if untrack && t.trackBlocked {
+				t.unblockTrack()
+				resumeList()
 			}
 		Action:
 			switch a.t {
@@ -8237,7 +8249,6 @@ func (t *Terminal) Loop() error {
 				case trackDisabled:
 					t.track = trackEnabled
 				}
-				t.unblockTrack()
 				req(reqPrompt, reqInfo)
 			case actToggleTrackCurrent:
 				if t.track.Current() {
@@ -8245,7 +8256,6 @@ func (t *Terminal) Loop() error {
 				} else if t.track.Disabled() {
 					t.track = trackCurrent(t.currentIndex())
 				}
-				t.unblockTrack()
 				req(reqPrompt, reqInfo)
 			case actShowHeader:
 				t.headerVisible = true
@@ -8309,7 +8319,6 @@ func (t *Terminal) Loop() error {
 				if t.track.Current() {
 					t.track = trackDisabled
 				}
-				t.unblockTrack()
 				req(reqPrompt, reqInfo)
 			case actSearch:
 				override := []rune(a.a)

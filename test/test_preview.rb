@@ -618,6 +618,31 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines, '/1/1/' }
   end
 
+  def reveal_preview_during_wait(actions, count)
+    assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '80', '-y', '24')
+    tmux.send_keys "seq 3 | #{FZF} --preview 'echo {} >> #{tempname}; echo item={}' --preview-window 'right,50%,<50(hidden)' --bind 'space:#{actions}'", :Enter
+    tmux.until { |lines| assert_includes lines, '> 1' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?("#{count}/3 (..)") }
+    assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '130', '-y', '24')
+    tmux.until { |lines| assert_includes lines[1], '│' }
+  end
+
+  def test_preview_resize_during_wait
+    reveal_preview_during_wait("reload-sync(cat #{FIFONAME})+change-query(2)+wait+last", 1)
+    File.write(FIFONAME, "200\n205\n")
+    tmux.until { |lines| assert_includes lines[1], ' item=205 ' }
+    # Opening the preview must not run the command on the intermediate match (2).
+    assert_equal %w[205], File.readlines(tempname, chomp: true)
+  end
+
+  def test_preview_resize_during_wait_cancel
+    reveal_preview_during_wait('reload-sync(sleep 5)+wait', 3)
+    # Cancelling the wait should populate the window even though focus is unchanged.
+    tmux.send_keys 'C-c'
+    tmux.until { |lines| assert_includes lines[1], ' item=1 ' }
+  end
+
   def test_alternative_preview_window_opts
     tmux.send_keys "seq 10 | #{FZF} --preview-border rounded --preview-window '~5,2,+0,<100000(~0,+100,wrap,noinfo)' --preview 'seq 1000'", :Enter
     tmux.until { |lines| assert_equal 10, lines.match_count }

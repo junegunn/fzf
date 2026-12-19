@@ -2236,21 +2236,27 @@ class TestCore < TestInteractive
   end
 
   def test_track_nth_toggle_track_unblocks
-    # toggle-track during track-blocked state should unblock and disable tracking
-    tmux.send_keys "seq 100 | #{FZF} --track --id-nth .. --bind 'ctrl-r:reload:sleep 5; seq 100' --bind 'ctrl-t:toggle-track'", :Enter
-    tmux.until do |lines|
-      assert_equal 100, lines.match_count
-      assert_includes lines[-2], '+T'
-    end
+    %w[toggle-track toggle-track-current untrack-current].each do |action|
+      global = action == 'toggle-track'
+      indicator = global ? '+T' : '+t'
+      reload = "#{global ? '' : 'track-current+'}reload(echo 101; sleep 5; echo 102)"
+      bind = "ctrl-r:#{reload},ctrl-t:#{action}+transform-prompt(echo item={})"
+      tmux.send_keys %(seq 3 | #{fzf(global && :track, "--id-nth .. --bind '#{bind}'")}), :Enter
+      tmux.until { |lines| assert_equal 3, lines.match_count }
+      tmux.send_keys :Up
+      tmux.until { |lines| assert_includes lines, '> 2' }
+      tmux.send_keys 'C-r'
+      tmux.until { |lines| assert_includes lines[-2], "1/1 #{indicator}*" }
 
-    # Trigger slow reload
-    tmux.send_keys 'C-r'
-    tmux.until { |lines| assert_includes lines[-2], '+T*' }
-
-    # toggle-track should unblock and disable tracking before reload completes
-    tmux.send_keys 'C-t'
-    tmux.until(timeout: 3) do |lines|
-      refute_includes lines[-2], '+T'
+      # The next action, the list and Enter must all use the partial result.
+      tmux.send_keys 'C-t'
+      tmux.until(timeout: 3) do |lines|
+        refute_includes lines[-2], indicator
+        assert_equal 'item=101', lines[-1]
+        assert_includes lines, '> 101'
+      end
+      tmux.send_keys :Enter
+      assert_equal '101', fzf_output
     end
   end
 
