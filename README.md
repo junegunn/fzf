@@ -545,6 +545,8 @@ the following key bindings in bash, zsh, fish, and Nushell.
     - Fish shell only:
       - Press `ALT-ENTER` to reformat and insert the selected commands
       - Press `ALT-T` to cycle through command prefix (timestamp, date/time, none)
+      - Set `FZF_CTRL_R_TIMEFORMAT` with a time format string, to customize the
+        time prefix of the commands in the list.
     - Set `FZF_CTRL_R_OPTS` to pass additional options to fzf
       ```sh
       # Bash/Zsh: CTRL-Y to copy the command into clipboard using pbcopy
