@@ -1281,7 +1281,7 @@ class TestCore < TestInteractive
     tmux.until { |lines| assert_includes lines, '> 1' }
     tmux.send_keys :Space
     tmux.until { |lines| assert lines.any_include?('11/20 (..)') }
-    assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '80', '-y', '30')
+    assert tmux.resize(width: 80, height: 30)
     tmux.until do |lines|
       assert_equal 30, lines.length
       assert_equal '> 1', lines[-3]

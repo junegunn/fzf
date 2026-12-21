@@ -114,6 +114,14 @@ const (
 	jumpAcceptEnabled
 )
 
+type previewMode int
+
+const (
+	previewAuto  previewMode = iota
+	previewForce             // Open a preview even without --preview or when hidden.
+	previewKeep              // Keep a one-off preview unless the new layout hides it.
+)
+
 type resumableState int
 
 const (
@@ -177,7 +185,6 @@ type listState struct {
 
 type previewer struct {
 	version    int64
-	pending    bool // No output of the current version displayed yet
 	lines      []string
 	offset     int
 	scrollable bool
@@ -377,6 +384,7 @@ type Terminal struct {
 	headerVisible        bool
 	headerFirst          bool
 	headerLines          int
+	reservedHeaderLines  int
 	header               []Item
 	header0              []string
 	footer               []string
@@ -487,7 +495,7 @@ type Terminal struct {
 	lastFocus            focusedItem
 	areaLines            int
 	areaColumns          int
-	forcePreview         bool
+	previewMode          previewMode
 	clickHeaderLine      int
 	clickHeaderColumn    int
 	clickFooterLine      int
@@ -856,19 +864,18 @@ type searchRequest struct {
 }
 
 type previewRequest struct {
-	template     string
-	scrollOffset int
-	list         [3][]*Item // current, select, and all matched items
-	env          []string
-	query        string
-	lastAction   actionType
-	prompt       string
+	template   string
+	list       [3][]*Item // current, select, and all matched items
+	env        []string
+	query      string
+	lastAction actionType
+	prompt     string
 }
 
 type previewResult struct {
 	version int64
 	lines   []string
-	offset  int
+	item    *Item // Original item for the initial offset, nil after a clear
 	spinner string
 }
 
@@ -1089,6 +1096,9 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 	}
 	keymapCopy := maps.Clone(opts.Keymap)
 
+	// The initial alternative keeps its own visibility and wrap toggles.
+	// Don't share it with the caller's options.
+	preview := opts.Preview.clone()
 	em := EmptyMerger(revision{})
 	t := Terminal{
 		listState: listState{
@@ -1206,10 +1216,9 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		passMerger:         em,
 		runningCmds:        util.NewConcurrentSet[*runningCmd](),
 		reqBox:             util.NewEventBox(),
-		initialPreviewOpts: opts.Preview,
-		previewOpts:        opts.Preview,
-		activePreviewOpts:  &opts.Preview,
-		previewer:          previewer{0, false, []string{}, 0, false, true, disabledState, "", []bool{}, [2]int{0, 0}},
+		initialPreviewOpts: preview,
+		previewOpts:        preview,
+		previewer:          previewer{final: true, following: disabledState},
 		previewed:          previewed{0, 0, 0, false, false, false, false},
 		previewBox:         previewBox,
 		eventBox:           eventBox,
@@ -1241,6 +1250,7 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		// The initial load counts as a search in progress ('start:wait').
 		// Set before the reader starts so the first final result clears it.
 		wait: waitState{searching: true}}
+	t.activePreviewOpts = &t.previewOpts
 	if opts.AcceptNth != nil {
 		t.acceptNth = opts.AcceptNth(t.delimiter)
 	}
@@ -2548,7 +2558,7 @@ func (t *Terminal) determineHeaderLinesShape() (bool, tui.BorderShape) {
 	return false, tui.BorderNone
 }
 
-// Inline sections live inside wborder rather than consuming shift/shrink/availableLines.
+// Inline sections live inside wborder and do not contribute to shift or shrink.
 type inlineRole int
 
 const (
@@ -2640,9 +2650,8 @@ func (t *Terminal) placeInlineStack(slots []inlineSlot, startRow int, onTop bool
 	}
 }
 
-func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
+func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	t.clearNumLinesCache()
-	t.forcePreview = forcePreview
 	screenWidth, screenHeight, marginInt, paddingInt := t.adjustMarginAndPadding()
 	width := screenWidth - marginInt[1] - marginInt[3]
 	height := screenHeight - marginInt[0] - marginInt[2]
@@ -2685,6 +2694,8 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 	if t.pborder != nil {
 		t.pborder = nil
 	}
+	previousPreview := t.activePreviewOpts
+	previousHeaderLines := t.previewHeaderLines()
 	hadPreviewWindow := t.hasPreviewWindow()
 	if hadPreviewWindow {
 		t.pwindow = nil
@@ -2730,10 +2741,9 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 	hasHeaderWindow := t.hasHeaderWindow()
 	hasFooterWindow := len(t.footer) > 0
 	hasHeaderLinesWindow, headerLinesShape := t.determineHeaderLinesShape()
-	// computePreviewSize returns the size resizePreviewWindows will compute
-	// for opts and the minimum size for that axis: height/minPreviewHeight
-	// for vertical positions, width/minPreviewWidth for horizontal.
-	computePreviewSize := func(opts *previewOpts) (int, int) {
+	// Test thresholds against the configured size. A drag only changes the
+	// dimensions of the preview after its layout has been selected.
+	computePreviewSize := func(opts *previewOpts, size sizeSpec) (int, int) {
 		minPreviewWidth, minPreviewHeight := t.minPreviewSize(opts)
 		switch opts.position {
 		case posUp, posDown, posNext:
@@ -2744,7 +2754,7 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 			if t.noSeparatorLine() {
 				minWindowHeight--
 			}
-			return calculateSize(height, opts.size, minWindowHeight, minPreviewHeight), minPreviewHeight
+			return calculateSize(height, size, minWindowHeight, minPreviewHeight), minPreviewHeight
 		case posLeft, posRight:
 			minListWidth := minWidth
 			if t.listBorderShape.HasLeft() {
@@ -2753,23 +2763,28 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 			if t.listBorderShape.HasRight() {
 				minListWidth++
 			}
-			return calculateSize(width, opts.size, minListWidth, minPreviewWidth), minPreviewWidth
+			return calculateSize(width, size, minListWidth, minPreviewWidth), minPreviewWidth
 		}
 		return 0, 0
 	}
+	hasInline := hasHeaderWindow && t.headerBorderShape == tui.BorderInline ||
+		hasHeaderLinesWindow && headerLinesShape == tui.BorderInline ||
+		hasFooterWindow && t.footerBorderShape == tui.BorderInline
+	needPreview := t.needPreviewWindow()
+	forcePreview := mode == previewForce || mode == previewKeep && t.previewMode == previewForce && hadPreviewWindow
 	// Walk the threshold chain to determine the previewOpts that
 	// resizePreviewWindows will actually settle on. We need this here
 	// because hasInputWindow and the availableLines adjustment below run
 	// before resizePreviewWindows, and t.activePreviewOpts still holds the
 	// previous frame's resolution.
 	effectivePreviewOpts := &t.previewOpts
-	if t.needPreviewWindow() {
+	if needPreview || forcePreview {
 		opts := &t.previewOpts
 		for {
 			if opts.size.size == 0 || opts.threshold <= 0 || opts.alternative == nil {
 				break
 			}
-			if actual, _ := computePreviewSize(opts); actual >= opts.threshold {
+			if actual, _ := computePreviewSize(opts, opts.size); actual >= opts.threshold {
 				break
 			}
 			opts = opts.alternative
@@ -2778,6 +2793,23 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 			}
 		}
 		effectivePreviewOpts = opts
+	}
+	// Only preview(...) can override hidden. For change-preview-window,
+	// check the newly selected layout, which may be an alternative.
+	if mode == previewKeep && effectivePreviewOpts.hidden {
+		forcePreview = false
+		if !needPreview {
+			effectivePreviewOpts = &t.previewOpts
+		}
+	}
+	t.previewMode = previewAuto
+	if forcePreview {
+		t.previewMode = previewForce
+		// Keep sharing the original alternative so subsequent explicit
+		// toggles survive a reset. Only this temporary reveal is undone.
+		if effectivePreviewOpts.hidden && effectivePreviewOpts == t.initialPreviewOpts.alternative {
+			effectivePreviewOpts.restoreHidden = true
+		}
 	}
 	hasInputWindow := !t.inputless && (t.inputBorderShape.Visible() || hasHeaderWindow || hasHeaderLinesWindow || effectivePreviewOpts.position == posNext)
 	inputWindowHeight := 2
@@ -2797,13 +2829,22 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 		availableLines -= inputWindowHeight
 	}
 
-	// FIXME: Needed?
-	if t.needPreviewWindow() {
-		switch effectivePreviewOpts.position {
-		case posUp, posDown, posNext:
-			_, minPreviewHeight := t.minPreviewSize(effectivePreviewOpts)
-			availableLines -= minPreviewHeight
+	// Without inline sections this minimum also leaves space for the list.
+	// With inline sections we reserve the list separately below.
+	reservePreview := needPreview || forcePreview && hasInline
+	if reservePreview && effectivePreviewOpts.aboveOrBelow() && (!hasInline || forcePreview || !effectivePreviewOpts.hidden) {
+		_, minPreviewHeight := t.minPreviewSize(effectivePreviewOpts)
+		availableLines -= minPreviewHeight
+	}
+
+	// Leave room for the list border, any header drawn directly in the
+	// list window, and one item. Separate header windows are sized below.
+	t.reservedHeaderLines = 0
+	if hasInline {
+		if !hasHeaderWindow && !hasHeaderLinesWindow {
+			t.reservedHeaderLines = t.visibleHeaderLines()
 		}
+		availableLines -= borderLines(t.listBorderShape) + t.reservedHeaderLines + 1
 	}
 
 	// Slices are ordered outer-to-inner: index 0 touches wborder's edge.
@@ -2815,22 +2856,11 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 	// window to negative height.
 	addInline := func(contentLines int, role inlineRole) {
 		onTop, windowType, isInner := t.inlineMetaFor(role)
-		used := 0
-		for _, s := range inlineTop {
-			if s.contentLines > 0 {
-				used += s.contentLines + 1
-			}
-		}
-		for _, s := range inlineBottom {
-			if s.contentLines > 0 {
-				used += s.contentLines + 1
-			}
-		}
-		remaining := availableLines - borderLines(t.listBorderShape) - used - 1
-		if remaining < 2 {
+		if availableLines < 2 {
 			contentLines = 0
 		} else {
-			contentLines = util.Constrain(contentLines, 1, remaining-1)
+			contentLines = util.Constrain(contentLines, 1, availableLines-1)
+			availableLines -= contentLines + 1 // Include the separator.
 		}
 		slot := inlineSlot{role: role, windowType: windowType, contentLines: contentLines}
 		switch role {
@@ -2997,7 +3027,7 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 		}
 		return 0
 	}
-	if forcePreview || t.needPreviewWindow() {
+	if needPreview || forcePreview {
 		var resizePreviewWindows func(previewOpts *previewOpts)
 		resizePreviewWindows = func(previewOpts *previewOpts) {
 			t.activePreviewOpts = previewOpts
@@ -3034,7 +3064,7 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 			// and update listStickToRight. Returns (pheight, true) when the
 			// caller should return early.
 			computeVerticalSize := func() (int, bool) {
-				pheight, minPreviewHeight := computePreviewSize(previewOpts)
+				pheight, minPreviewHeight := computePreviewSize(previewOpts, previewOpts.size)
 				if hasThreshold && pheight < previewOpts.threshold {
 					t.activePreviewOpts = previewOpts.alternative
 					if forcePreview {
@@ -3056,7 +3086,16 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 					innerWidth++
 					width++
 				}
-				return util.Constrain(pheight, minPreviewHeight, availableLines), false
+				if previewOpts.dragSize > 0 {
+					pheight, _ = computePreviewSize(previewOpts, sizeSpec{float64(previewOpts.dragSize), false})
+				}
+				maxHeight := availableLines
+				if hasInline {
+					// The list has its own reserved rows, so the preview can
+					// use its minimum height plus all remaining space.
+					maxHeight += minPreviewHeight
+				}
+				return util.Constrain(pheight, minPreviewHeight, maxHeight), false
 			}
 			switch previewOpts.position {
 			case posUp, posDown:
@@ -3101,7 +3140,7 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 					createPreviewWindow(inputBorderTop()-pheight, marginInt[3], width, pheight)
 				}
 			case posLeft, posRight:
-				pwidth, _ := computePreviewSize(previewOpts)
+				pwidth, _ := computePreviewSize(previewOpts, previewOpts.size)
 				if hasThreshold && pwidth < previewOpts.threshold {
 					t.activePreviewOpts = previewOpts.alternative
 					if forcePreview {
@@ -3117,6 +3156,9 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 				}
 				if previewOpts.hidden {
 					return
+				}
+				if previewOpts.dragSize > 0 {
+					pwidth, _ = computePreviewSize(previewOpts, sizeSpec{float64(previewOpts.dragSize), false})
 				}
 				if previewOpts.position == posLeft {
 					// Put scrollbar closer to the right border for consistent look
@@ -3182,6 +3224,12 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 		}
 	} else {
 		t.activePreviewOpts = &t.previewOpts
+	}
+
+	// change-preview-window applies the new settings itself, including
+	// when it can reuse the window without resizing it.
+	if mode != previewKeep && hadPreviewWindow && t.hasPreviewWindow() {
+		t.updatePreviewScroll(previousPreview, previousHeaderLines, false)
 	}
 
 	// Without preview window
@@ -3259,7 +3307,7 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 	// Set up header border
 	if hasHeaderWindow && t.headerBorderShape != tui.BorderInline {
 		var btop int
-		if hasInputWindow && t.headerFirst {
+		if t.headerFirst {
 			if t.layout == layoutReverse {
 				btop = w.Top() - shrink + footerBorderHeight - previewNextSize
 			} else if t.layout == layoutReverseList {
@@ -3298,7 +3346,7 @@ func (t *Terminal) resizeWindows(forcePreview bool, redrawBorder bool) {
 			if t.layout == layoutDefault {
 				btop = w.Top() + w.Height() + inputBorderHeight + previewNextSize
 			} else if t.layout == layoutReverse {
-				btop = w.Top() - headerLinesHeight - inputBorderHeight
+				btop = w.Top() - headerLinesHeight - inputBorderHeight - previewNextSize
 			} else {
 				btop = w.Top() - headerLinesHeight
 			}
@@ -3778,6 +3826,13 @@ func (t *Terminal) resizeIfNeeded() bool {
 			return false
 		}
 		return height != want
+	}
+
+	// An embedded header shares space with an inline footer. It has no
+	// header window whose height we can check below.
+	if t.footerBorderShape == tui.BorderInline && len(t.footer) > 0 && t.visibleHeaderLinesInList() != t.reservedHeaderLines {
+		t.printAll()
+		return true
 	}
 
 	// Check footer window
@@ -4771,6 +4826,35 @@ func (t *Terminal) renderPreviewSpinner() {
 	}
 }
 
+// Offsets count input lines, but a wrapped header can occupy more rows.
+// Leave at least one body line in the output and one row in the window.
+func (t *Terminal) previewHeaderSize(lines []string) (int, int) {
+	if !t.hasPreviewWindow() {
+		return 0, 0
+	}
+	n := t.activePreviewOpts.headerLines
+	height := t.pwindow.Height()
+	if n == 0 || n >= min(len(lines), height) {
+		return 0, 0
+	}
+	if !t.activePreviewOpts.wrap {
+		return n, n
+	}
+	rows := 0
+	for _, line := range lines[:n] {
+		rows += t.previewLineHeight(line, t.pwindow.Width())
+		if rows >= height {
+			return 0, 0
+		}
+	}
+	return n, rows
+}
+
+func (t *Terminal) previewHeaderLines() int {
+	lines, _ := t.previewHeaderSize(t.previewer.lines)
+	return lines
+}
+
 func (t *Terminal) renderPreviewArea(unchanged bool) {
 	if t.previewed.wipe && t.previewed.version != t.previewer.version {
 		t.previewed.wipe = false
@@ -4791,13 +4875,11 @@ func (t *Terminal) renderPreviewArea(unchanged bool) {
 
 	height := t.pwindow.Height()
 	body := t.previewer.lines
-	headerLines := t.activePreviewOpts.headerLines
+	headerLines, headerRows := t.previewHeaderSize(body)
 	lineNo := -t.previewer.offset + headerLines
 	// Scrollbar is sized from the body alone, split off or not
-	scrollLines := len(body)
-	// Do not enable preview header lines if it's value is too large
-	if headerLines > 0 && headerLines < min(len(body), height) {
-		scrollLines -= headerLines
+	scrollLines := len(body) - headerLines
+	if headerLines > 0 {
 		header := t.previewer.lines[0:headerLines]
 		// A separate header pass would resume the body inside an image, which
 		// takes up more rows than the line it arrives on
@@ -4818,9 +4900,9 @@ func (t *Terminal) renderPreviewArea(unchanged bool) {
 		return
 	}
 
-	effectiveHeight := height - headerLines
+	effectiveHeight := height - headerRows
 	barLength, barStart := getScrollbar(1, scrollLines, effectiveHeight, min(scrollLines-effectiveHeight, t.previewer.offset-headerLines))
-	t.renderPreviewScrollbar(headerLines, barLength, barStart)
+	t.renderPreviewScrollbar(headerRows, barLength, barStart)
 }
 
 func (t *Terminal) makeImageBorder(width int, top bool) string {
@@ -5087,19 +5169,50 @@ func (t *Terminal) splitOnIND(line string) []string {
 	return append(lines, strings.Repeat(" ", col)+chunks[len(chunks)-1])
 }
 
-// followOffset computes the correct content-line offset for follow mode,
-// accounting for line wrapping in the preview window.
-func (t *Terminal) followOffset() int {
+func (t *Terminal) constrainPreviewOffset(offset int) int {
+	return util.Constrain(offset, t.previewHeaderLines(), len(t.previewer.lines)-1)
+}
+
+// Apply the selected layout's scroll settings without relying on the old
+// window's scrollable flag. A resize alone should not resume paused following.
+func (t *Terminal) updatePreviewScroll(previous *previewOpts, previousHeaderLines int, resumeFollow bool) {
+	if resumeFollow || previous.follow != t.activePreviewOpts.follow {
+		t.previewer.following.Force(t.activePreviewOpts.follow)
+	}
+	if !t.hasPreviewWindow() || len(t.previewer.lines) == 0 {
+		return
+	}
+	// Follow ignores the scroll expression. Apply it when leaving follow
+	// even if the new layout inherited the same expression.
+	previousScroll := previous.scroll
+	if previous.follow && !t.activePreviewOpts.follow {
+		previousScroll = ""
+	}
+	headerChanged := previousHeaderLines != t.previewHeaderLines()
+	if t.previewer.following.Enabled() {
+		t.previewer.offset = t.previewBottomOffset()
+	} else if previousScroll != t.activePreviewOpts.scroll || headerChanged && t.previewer.offset <= previousHeaderLines {
+		// At the top, changing the header also changes the first body line.
+		t.previewer.offset = t.constrainPreviewOffset(t.evaluateScrollOffset(t.currentItem(), t.previewer.lines))
+	} else if headerChanged {
+		// Keep a manual scroll position as long as it is still in the body.
+		t.previewer.offset = t.constrainPreviewOffset(t.previewer.offset)
+	}
+}
+
+// previewBottomOffset fits the last page below the fixed header, taking
+// wrapped lines into account.
+func (t *Terminal) previewBottomOffset() int {
 	lines := t.previewer.lines
-	headerLines := t.activePreviewOpts.headerLines
-	height := t.pwindow.Height() - headerLines
+	headerLines, headerRows := t.previewHeaderSize(lines)
+	height := t.pwindow.Height() - headerRows
 	if height <= 0 || len(lines) <= headerLines {
 		return headerLines
 	}
 
 	body := lines[headerLines:]
 	if !t.activePreviewOpts.wrap {
-		return max(t.previewer.offset, headerLines+len(body)-height)
+		return max(headerLines, len(lines)-height)
 	}
 
 	maxWidth := t.pwindow.Width()
@@ -5121,35 +5234,24 @@ func (t *Terminal) previewLineHeight(line string, maxWidth int) int {
 		return 1
 	}
 
-	// For word-wrap mode, count the sub-lines produced by word wrapping.
-	// Each sub-line may still char-wrap if it contains a word longer than the width.
+	subLines := []string{line}
 	if t.activePreviewOpts.wrapWord {
-		subLines := t.wordWrapAnsiLine(line, maxWidth, t.previewWrapSignWidth)
-		total := 0
-		for i, sub := range subLines {
-			prefixWidth := 0
-			cols := maxWidth
-			if i > 0 {
-				prefixWidth = t.previewWrapSignWidth
-				cols -= t.previewWrapSignWidth
-			}
-			w := t.ansiLineWidth(sub, prefixWidth)
-			if cols <= 0 {
-				cols = 1
-			}
-			total += max(1, (w+cols-1)/cols)
-		}
-		return total
+		subLines = t.wordWrapAnsiLine(line, maxWidth, t.previewWrapSignWidth)
 	}
 
-	// For char-wrap, compute visible width and divide by available width.
-	w := t.ansiLineWidth(line, 0)
-	if w <= maxWidth {
-		return 1
-	}
-	remaining := w - maxWidth
+	// Only the first row gets the full width. A long word can also
+	// character-wrap, with a wrap sign on each continuation row.
 	contWidth := max(1, maxWidth-t.previewWrapSignWidth)
-	return 1 + (remaining+contWidth-1)/contWidth
+	total := 0
+	prefixWidth, cols := 0, maxWidth
+	for _, sub := range subLines {
+		total++
+		if remaining := t.ansiLineWidth(sub, prefixWidth) - cols; remaining > 0 {
+			total += (remaining + contWidth - 1) / contWidth
+		}
+		prefixWidth, cols = t.previewWrapSignWidth, contWidth
+	}
+	return total
 }
 
 // ansiLineWidth computes the display width of a string, skipping ANSI escape sequences.
@@ -5480,7 +5582,8 @@ func (t *Terminal) renderPreviewScrollbar(yoff int, barLength int, barStart int)
 	if !t.activePreviewOpts.Border(t.layout).HasTop() {
 		yshift = 0
 	}
-	for i := yoff; i < height; i++ {
+	// A taller header can cover part of the previous scrollbar.
+	for i := 0; i < height; i++ {
 		x := w + xshift
 		y := i + yshift
 
@@ -5492,7 +5595,7 @@ func (t *Terminal) renderPreviewScrollbar(yoff int, barLength int, barStart int)
 
 		t.previewer.bar[i] = bar
 		t.pborder.Move(y, x)
-		if i >= yoff+barStart && i < yoff+barStart+barLength {
+		if bar {
 			t.pborder.CPrint(tui.ColPreviewScrollbar, t.previewScrollbar)
 		} else {
 			t.pborder.CPrint(tui.ColPreviewScrollbar, " ")
@@ -5509,7 +5612,7 @@ func (t *Terminal) printPreview() {
 	unchanged := (t.previewed.filled || numLines == t.previewed.numLines) &&
 		t.previewer.version == t.previewed.version &&
 		t.previewer.offset == t.previewed.offset
-	t.previewer.scrollable = t.previewer.offset > t.activePreviewOpts.headerLines || numLines > height
+	t.previewer.scrollable = t.previewer.offset > t.previewHeaderLines() || numLines > height
 	t.renderPreviewArea(unchanged)
 	t.renderPreviewSpinner()
 	t.previewed.numLines = numLines
@@ -5518,7 +5621,7 @@ func (t *Terminal) printPreview() {
 }
 
 func (t *Terminal) printPreviewDelayed() {
-	if !t.hasPreviewWindow() || len(t.previewer.lines) > 0 && t.previewed.version == t.previewer.version {
+	if !t.hasPreviewWindow() {
 		return
 	}
 
@@ -5556,7 +5659,7 @@ func (t *Terminal) processTabs(runes []rune, prefixWidth int) (string, int) {
 }
 
 func (t *Terminal) printAll() {
-	t.resizeWindows(t.forcePreview, true)
+	t.resizeWindows(t.previewMode, true)
 	t.printList()
 	t.printPrompt()
 	t.printInfo()
@@ -5747,14 +5850,14 @@ func (t *Terminal) replacePlaceholder(template string, forcePlus bool, input str
 	})
 }
 
-func (t *Terminal) evaluateScrollOffset() int {
-	if t.pwindow == nil {
+func (t *Terminal) evaluateScrollOffset(item *Item, lines []string) int {
+	if t.pwindow == nil || t.activePreviewOpts.scroll == "" {
 		return 0
 	}
 
 	// We only need the current item to calculate the scroll offset
-	current := []*Item{t.currentItem()}
-	if current[0] == nil {
+	current := []*Item{item}
+	if item == nil || item == &minItem {
 		current = nil
 	}
 	replaced, tempFiles := t.replacePlaceholder(t.activePreviewOpts.scroll, false, "", [3][]*Item{current, nil, nil})
@@ -5770,7 +5873,8 @@ func (t *Terminal) evaluateScrollOffset() int {
 	}
 
 	base := -1
-	height := max(0, t.pwindow.Height()-t.activePreviewOpts.headerLines)
+	_, headerRows := t.previewHeaderSize(lines)
+	height := t.pwindow.Height() - headerRows
 	for _, component := range offsetComponentRegex.FindAllString(offsetExpr, -1) {
 		if strings.HasPrefix(component, "-/") {
 			component = component[1:]
@@ -6128,12 +6232,13 @@ func (t *Terminal) hasPreviewer() bool {
 }
 
 func (t *Terminal) needPreviewWindow() bool {
-	return t.hasPreviewer() && len(t.previewOpts.command) > 0 && t.activePreviewOpts.Visible()
+	// A zero-sized alternative can give way to the primary layout on resize.
+	return t.hasPreviewer() && len(t.previewOpts.command) > 0 && t.previewOpts.Visible()
 }
 
 // Check if previewer is currently in action (invisible previewer with size 0 or visible previewer)
 func (t *Terminal) canPreview() bool {
-	return t.hasPreviewer() && (!t.activePreviewOpts.Visible() && !t.activePreviewOpts.hidden || t.hasPreviewWindow())
+	return t.hasPreviewer() && (t.activePreviewOpts.size.size == 0 && !t.activePreviewOpts.hidden || t.hasPreviewWindow())
 }
 
 func (t *Terminal) hasPreviewWindow() bool {
@@ -6658,7 +6763,7 @@ func (t *Terminal) Loop() error {
 			return err
 		}
 		t.termSize = t.tui.Size()
-		t.resizeWindows(false, false)
+		t.resizeWindows(previewAuto, false)
 		t.window.Erase()
 		t.mutex.Unlock()
 
@@ -6701,7 +6806,6 @@ func (t *Terminal) Loop() error {
 				var query string
 				var lastAction actionType
 				var prompt string
-				initialOffset := 0
 				t.previewBox.Wait(func(events *util.Events) {
 					for req, value := range *events {
 						switch req {
@@ -6711,7 +6815,6 @@ func (t *Terminal) Loop() error {
 						case reqPreviewEnqueue:
 							request := value.(previewRequest)
 							commandTemplate = request.template
-							initialOffset = request.scrollOffset
 							items = request.list
 							env = request.env
 							query = request.query
@@ -6769,22 +6872,22 @@ func (t *Terminal) Loop() error {
 
 						// Goroutine 2 periodically requests rendering
 						rendered := util.NewAtomicBool(false)
-						go func(version int64) {
+						commandVersion := version
+						go func() {
 							lines := []string{}
 							spinner := makeSpinner(t.unicode)
 							spinnerIndex := -1 // Delay initial rendering by an extra tick
 							ticker := time.NewTicker(previewChunkDelay)
-							offset := initialOffset
+							item := items[0][0]
 						Loop:
 							for {
 								select {
 								case <-ticker.C:
-									if len(lines) > 0 && len(lines) >= initialOffset {
+									if len(lines) > 0 {
 										if spinnerIndex >= 0 {
 											spin := spinner[spinnerIndex%len(spinner)]
-											t.reqBox.Set(reqPreviewDisplay, previewResult{version, lines, offset, spin})
+											t.reqBox.Set(reqPreviewDisplay, previewResult{version, lines, item, spin})
 											rendered.Set(true)
-											offset = -1
 										}
 										spinnerIndex++
 									}
@@ -6796,8 +6899,9 @@ func (t *Terminal) Loop() error {
 										if clearIndex >= 0 {
 											lines = []string{}
 											line = line[clearIndex+len(clearCode):]
-											version--
-											offset = 0
+											// A clear starts a fresh frame at the top.
+											version++
+											item = nil
 										}
 										if split := t.splitOnIND(line); split != nil {
 											lines = append(lines, split...)
@@ -6806,7 +6910,7 @@ func (t *Terminal) Loop() error {
 										}
 									}
 									if err != nil {
-										t.reqBox.Set(reqPreviewDisplay, previewResult{version, lines, offset, ""})
+										t.reqBox.Set(reqPreviewDisplay, previewResult{version, lines, item, ""})
 										rendered.Set(true)
 										break Loop
 									}
@@ -6814,7 +6918,7 @@ func (t *Terminal) Loop() error {
 							}
 							ticker.Stop()
 							reapChan <- true
-						}(version)
+						}()
 
 						// Goroutine 3 is responsible for cancelling running preview command
 						go func(version int64) {
@@ -6852,7 +6956,7 @@ func (t *Terminal) Loop() error {
 							}
 							timer.Stop()
 							reapChan <- true
-						}(version)
+						}(commandVersion)
 
 						<-eofChan          // Goroutine 1 finished
 						cmd.Wait()         // NOTE: We should not call Wait before EOF
@@ -6862,10 +6966,10 @@ func (t *Terminal) Loop() error {
 						removeFiles(tempFiles)
 					} else {
 						// Failed to start the command. Report the error immediately.
-						t.reqBox.Set(reqPreviewDisplay, previewResult{version, []string{err.Error()}, 0, ""})
+						t.reqBox.Set(reqPreviewDisplay, previewResult{version, []string{err.Error()}, nil, ""})
 					}
 				} else {
-					t.reqBox.Set(reqPreviewDisplay, previewResult{version, nil, 0, ""})
+					t.reqBox.Set(reqPreviewDisplay, previewResult{version, nil, nil, ""})
 				}
 			}
 		}()
@@ -6875,7 +6979,7 @@ func (t *Terminal) Loop() error {
 		if len(command) > 0 && t.canPreview() {
 			_, list := t.buildPlusList(command, false)
 			t.cancelPreview()
-			t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, t.evaluateScrollOffset(), list, t.environForPreview(), string(t.input), t.lastAction, t.promptString})
+			t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, list, t.environForPreview(), string(t.input), t.lastAction, t.promptString})
 		}
 	}
 
@@ -7024,13 +7128,15 @@ func (t *Terminal) Loop() error {
 						if req == reqResize {
 							t.termSize = t.tui.Size()
 						}
-						wasHidden := t.pwindow == nil
+						hadWindow, wasActive := t.hasPreviewWindow(), t.canPreview()
 						if req == reqRedraw {
 							t.printAll()
 						} else {
 							t.fullRedraw()
 						}
-						if wasHidden && t.hasPreviewWindow() {
+						// A zero-sized preview runs in the background. Start it
+						// when leaving a hidden layout, even without a window.
+						if !hadWindow && t.hasPreviewWindow() || !wasActive && t.canPreview() {
 							if t.listHeld() {
 								// Refresh on the next reqList even if focus hasn't changed.
 								version = -1
@@ -7051,30 +7157,42 @@ func (t *Terminal) Loop() error {
 						return
 					case reqPreviewDisplay:
 						result := value.(previewResult)
-						if t.previewer.version != result.version || t.previewer.pending {
-							t.previewer.version = result.version
-							t.previewer.pending = false
-							t.previewer.following.Force(t.activePreviewOpts.follow)
-							if t.previewer.following.Enabled() {
-								t.previewer.offset = 0
+						if t.previewer.version != result.version {
+							// The layout may have changed while the command was running.
+							// Wait for the requested line only while output is streaming.
+							offset := 0
+							if result.item != nil && !t.activePreviewOpts.follow {
+								offset = t.evaluateScrollOffset(result.item, result.lines)
+								if result.spinner != "" && len(result.lines) <= offset {
+									break
+								}
 							}
+							t.previewer.version = result.version
+							t.previewer.following.Force(t.activePreviewOpts.follow)
+							t.previewer.offset = offset
 						}
 						t.previewer.lines = result.lines
 						t.previewer.spinner = result.spinner
 						if t.hasPreviewWindow() && t.previewer.following.Enabled() {
-							t.previewer.offset = t.followOffset()
-						} else if result.offset >= 0 {
-							t.previewer.offset = util.Constrain(result.offset, t.activePreviewOpts.headerLines, len(t.previewer.lines)-1)
+							offset := t.previewBottomOffset()
+							if !t.activePreviewOpts.wrap {
+								// Appending output should not scroll the preview backwards.
+								offset = max(t.previewer.offset, offset)
+							}
+							t.previewer.offset = offset
+						} else {
+							// A streaming preview may have just grown past the header.
+							t.previewer.offset = t.constrainPreviewOffset(t.previewer.offset)
 						}
 						t.printPreview()
 					case reqPreviewRefresh:
 						t.printPreview()
 					case reqPreviewDelayed:
-						if version := value.(int64); t.previewer.version != version {
-							t.previewer.version = version
-							t.previewer.pending = true
+						// Keep the previous output's version until the new lines
+						// arrive, even if a resize redraws it in the meantime.
+						if version := value.(int64); t.previewer.version < version {
+							t.printPreviewDelayed()
 						}
-						t.printPreviewDelayed()
 					case reqPrintQuery:
 						exit(func() int {
 							t.printer(string(t.input))
@@ -7284,8 +7402,8 @@ func (t *Terminal) Loop() error {
 			t.lastKey = event.KeyName()
 			t.lastActivity = time.Now()
 		}
-		updatePreviewWindow := func(forcePreview bool) {
-			t.resizeWindows(forcePreview, false)
+		updatePreviewWindow := func(mode previewMode) {
+			t.resizeWindows(mode, false)
 			req(reqPrompt, reqList, reqInfo, reqHeader, reqFooter)
 		}
 		toggle := func() bool {
@@ -7300,21 +7418,28 @@ func (t *Terminal) Loop() error {
 			if !t.previewer.scrollable {
 				return
 			}
-			numLines := len(t.previewer.lines)
-			headerLines := t.activePreviewOpts.headerLines
-			if t.activePreviewOpts.cycle {
-				offsetRange := numLines - headerLines
-				newOffset = ((newOffset-headerLines)+offsetRange)%offsetRange + headerLines
-			}
-			newOffset = util.Constrain(newOffset, headerLines, numLines-1)
+			newOffset = t.constrainPreviewOffset(newOffset)
 			if t.previewer.offset != newOffset {
 				t.previewer.offset = newOffset
-				t.previewer.following.Set(t.previewer.offset >= numLines-(t.pwindow.Height()-headerLines))
+				if t.previewer.following != disabledState {
+					t.previewer.following.Set(newOffset >= t.previewBottomOffset())
+				}
 				req(reqPreviewRefresh)
 			}
 		}
 		scrollPreviewBy := func(amount int) {
-			scrollPreviewTo(t.previewer.offset + amount)
+			offset := t.previewer.offset + amount
+			// Only relative movement cycles. Absolute positions, including
+			// the initial scroll offset, are clamped to the preview body.
+			if t.activePreviewOpts.cycle {
+				header := t.previewHeaderLines()
+				body := len(t.previewer.lines) - header
+				if body <= 0 {
+					return
+				}
+				offset = ((offset-header)%body+body)%body + header
+			}
+			scrollPreviewTo(offset)
 		}
 
 		actionsFor := func(eventType tui.EventType) []*action {
@@ -7407,9 +7532,10 @@ func (t *Terminal) Loop() error {
 			}
 			// Actions that run even while wait/track-blocked: bg-transform
 			// callbacks and their parsed actions (results of processes
-			// started before the block), and bracketed paste bookkeeping (a
-			// swallowed paste-end would leave t.pasting set forever).
+			// started before the block), tcell's resize redraw, and bracketed
+			// paste bookkeeping (a lost paste-end would leave t.pasting set).
 			passthrough := inBgCallback || a.t == actAsync ||
+				event.Type == tui.Resize && a.t == actClearScreen ||
 				a.t == actBracketedPasteBegin || a.t == actBracketedPasteEnd
 			// Tracking also allows actions that disable it. If both blocks
 			// are active, abort/cancel releases only 'wait'.
@@ -7511,13 +7637,13 @@ func (t *Terminal) Loop() error {
 				}
 				if act {
 					t.activePreviewOpts.Toggle()
-					updatePreviewWindow(false)
+					updatePreviewWindow(previewAuto)
 					if t.canPreview() {
 						valid, list := t.buildPlusList(t.previewOpts.command, false)
 						if valid {
 							t.cancelPreview()
 							t.previewBox.Set(reqPreviewEnqueue,
-								previewRequest{t.previewOpts.command, t.evaluateScrollOffset(), list, t.environForPreview(), string(t.input), t.lastAction, t.promptString})
+								previewRequest{t.previewOpts.command, list, t.environForPreview(), string(t.input), t.lastAction, t.promptString})
 						}
 					} else {
 						// Discard the preview content so that it won't accidentally appear
@@ -7530,6 +7656,7 @@ func (t *Terminal) Loop() error {
 				}
 			case actTogglePreviewWrap, actTogglePreviewWrapWord:
 				if t.hasPreviewWindow() {
+					previousHeaderLines := t.previewHeaderLines()
 					if a.t == actTogglePreviewWrapWord {
 						t.activePreviewOpts.wrapWord = !t.activePreviewOpts.wrapWord
 						t.activePreviewOpts.wrap = t.activePreviewOpts.wrapWord
@@ -7539,6 +7666,7 @@ func (t *Terminal) Loop() error {
 							t.activePreviewOpts.wrapWord = false
 						}
 					}
+					t.updatePreviewScroll(t.activePreviewOpts, previousHeaderLines, false)
 					// Reset preview version so that full redraw occurs
 					t.previewed.version = 0
 					req(reqPreviewRefresh)
@@ -7563,7 +7691,7 @@ func (t *Terminal) Loop() error {
 				}
 			case actPreviewBottom:
 				if t.hasPreviewWindow() {
-					scrollPreviewTo(len(t.previewer.lines) - t.pwindow.Height())
+					scrollPreviewTo(t.previewBottomOffset())
 				}
 			case actPreviewUp:
 				if t.hasPreviewWindow() {
@@ -7612,6 +7740,11 @@ func (t *Terminal) Loop() error {
 						}
 						// Tell UpdateList to reposition cursor to the current item
 						t.targetIndex = t.currentIndex()
+						// resizeIfNeeded tolerates capped inline sections. Recompute
+						// their size when the requested number of lines changes.
+						if t.headerBorderShape == tui.BorderInline || t.headerLinesShape == tui.BorderInline {
+							req(reqRedraw)
+						}
 						req(reqList, reqPrompt, reqInfo, reqHeader)
 					}
 				})
@@ -7798,7 +7931,7 @@ func (t *Terminal) Loop() error {
 				req(reqPrompt)
 			case actPreview:
 				if !t.hasPreviewWindow() {
-					updatePreviewWindow(true)
+					updatePreviewWindow(previewForce)
 				}
 				refreshPreview(a.a)
 			case actRefreshPreview:
@@ -7870,7 +8003,7 @@ func (t *Terminal) Loop() error {
 			case actClose:
 				if t.hasPreviewWindow() {
 					t.activePreviewOpts.Toggle()
-					updatePreviewWindow(false)
+					updatePreviewWindow(previewAuto)
 				} else {
 					req(reqQuit)
 				}
@@ -8442,19 +8575,18 @@ func (t *Terminal) Loop() error {
 				}
 
 				// Preview scrollbar dragging
-				headerLines := t.activePreviewOpts.headerLines
-				pbarDragging = t.hasPreviewWindow() && me.Down && (pbarDragging || click && my >= t.pwindow.Top()+headerLines && my < t.pwindow.Top()+t.pwindow.Height() && mx == t.pwindow.Left()+t.pwindow.Width())
+				headerLines, headerRows := t.previewHeaderSize(t.previewer.lines)
+				pbarDragging = t.hasPreviewWindow() && me.Down && (pbarDragging || click && my >= t.pwindow.Top()+headerRows && my < t.pwindow.Top()+t.pwindow.Height() && mx == t.pwindow.Left()+t.pwindow.Width())
 				if pbarDragging {
-					effectiveHeight := t.pwindow.Height() - headerLines
+					effectiveHeight := t.pwindow.Height() - headerRows
 					numLines := len(t.previewer.lines) - headerLines
 					barLength, _ := getScrollbar(1, numLines, effectiveHeight, min(numLines-effectiveHeight, t.previewer.offset-headerLines))
-					if barLength > 0 {
-						y := my - t.pwindow.Top() - headerLines - barLength/2
+					if barLength > 0 && barLength < effectiveHeight {
+						y := my - t.pwindow.Top() - headerRows - barLength/2
 						y = util.Constrain(y, 0, effectiveHeight-barLength)
 						// offset = (total - maxItems) * barStart / (maxItems - barLength)
-						t.previewer.offset = headerLines + int(math.Ceil(float64(y)*float64(numLines-effectiveHeight)/float64(effectiveHeight-barLength)))
-						t.previewer.following.Set(t.previewer.offset >= numLines-effectiveHeight)
-						req(reqPreviewRefresh)
+						offset := int(math.Ceil(float64(y) * float64(numLines-effectiveHeight) / float64(effectiveHeight-barLength)))
+						scrollPreviewTo(headerLines + offset)
 					}
 					break
 				}
@@ -8554,8 +8686,8 @@ func (t *Terminal) Loop() error {
 						break
 					}
 
-					t.activePreviewOpts.size = sizeSpec{float64(newSize), false}
-					updatePreviewWindow(true)
+					t.activePreviewOpts.dragSize = newSize
+					updatePreviewWindow(t.previewMode)
 					req(reqPreviewRefresh)
 					break
 				}
@@ -8800,16 +8932,28 @@ func (t *Terminal) Loop() error {
 			case actChangePreview:
 				if t.previewOpts.command != a.a {
 					t.previewOpts.command = a.a
-					updatePreviewWindow(false)
+					updatePreviewWindow(previewAuto)
 					refreshPreview(t.previewOpts.command)
 				}
 			case actChangePreviewWindow:
-				// NOTE: We intentionally use "previewOpts" instead of "activePreviewOpts" here
 				currentPreviewOpts := t.previewOpts
+				// Save the active layout before replacing the primary options.
+				currentActive := *t.activePreviewOpts
+				previousHeaderLines := t.previewHeaderLines()
 				wasNoSeparatorLine := t.noSeparatorLine()
 				wasSeparatorLength := t.separatorLength()
 
-				// Reset preview options and apply the additional options
+				// Reset temporary overrides without changing the current
+				// alternative used for comparison below.
+				if alt := t.initialPreviewOpts.alternative; alt != nil && (alt.dragSize > 0 || alt.restoreHidden) {
+					t.initialPreviewOpts = t.initialPreviewOpts.clone()
+					alt = t.initialPreviewOpts.alternative
+					alt.dragSize = 0
+					if alt.restoreHidden {
+						alt.hidden = true
+						alt.restoreHidden = false
+					}
+				}
 				t.previewOpts = t.initialPreviewOpts
 				t.previewOpts.command = currentPreviewOpts.command
 
@@ -8828,17 +8972,20 @@ func (t *Terminal) Loop() error {
 					a.a = strings.Join(append(tokens[1:], tokens[0]), "|")
 				}
 
-				// Do not drop a preview window forced by the preview(...) action
-				keepForcedPreview := t.hasPreviewWindow() && !t.activePreviewOpts.hidden
-
-				// The default separator is decided from the whole threshold
-				// chain (separatedByBorder), which compare does not fully
-				// inspect, so it can change even when compare finds no
-				// layout difference
-				checkSeparator := func() {
+				reusePreviewWindow := func() {
+					// Parsing can replace the alternative even when its layout
+					// is unchanged. Subsequent actions must use the new options.
+					if t.activePreviewOpts == currentPreviewOpts.alternative {
+						t.activePreviewOpts = &t.previewOpts
+						if t.previewOpts.alternative != nil {
+							t.activePreviewOpts = t.previewOpts.alternative
+						}
+					}
+					// The default separator depends on the whole threshold
+					// chain, so it can change even when the active layout doesn't.
 					if t.noSeparatorLine() != wasNoSeparatorLine {
 						// Number of lines changed; relayout
-						updatePreviewWindow(keepForcedPreview)
+						updatePreviewWindow(previewKeep)
 						req(reqPreviewRefresh)
 					} else if t.separatorLength() != wasSeparatorLength {
 						// Only the content of the info line changed
@@ -8849,38 +8996,30 @@ func (t *Terminal) Loop() error {
 				// Full redraw
 				switch currentPreviewOpts.compare(t.activePreviewOpts, &t.previewOpts) {
 				case previewOptsSame:
-					checkSeparator()
+					reusePreviewWindow()
 				case previewOptsDifferentLayout:
-					// Preview command can be running in the background if the size of
-					// the preview window is 0 but not 'hidden'
-					wasHidden := currentPreviewOpts.hidden
-
 					// FIXME: One-time preview window can't reappear once hidden
 					// fzf --bind space:preview:ls --bind 'enter:change-preview-window:down|left|up|hidden|'
-					updatePreviewWindow(keepForcedPreview)
-					if wasHidden && t.hasPreviewWindow() {
-						// Restart
-						refreshPreview(t.previewOpts.command)
-					} else if t.activePreviewOpts.hidden {
-						// Cancel
+					updatePreviewWindow(previewKeep)
+					if !t.canPreview() {
 						t.cancelPreview()
+					} else if currentActive.hidden {
+						// A zero-sized preview also runs its command.
+						refreshPreview(t.previewOpts.command)
 					} else {
-						// Refresh
 						req(reqPreviewRefresh)
 					}
 				case previewOptsDifferentContentLayout:
 					t.previewed.version = 0
 					req(reqPreviewRefresh)
-					checkSeparator()
+					reusePreviewWindow()
 				}
 
-				// Adjust scroll offset
-				if t.hasPreviewWindow() && currentPreviewOpts.scroll != t.activePreviewOpts.scroll {
-					scrollPreviewTo(t.evaluateScrollOffset())
+				previousOffset := t.previewer.offset
+				t.updatePreviewScroll(&currentActive, previousHeaderLines, true)
+				if previousOffset != t.previewer.offset {
+					req(reqPreviewRefresh)
 				}
-
-				// Resume following
-				t.previewer.following.Force(t.previewOpts.follow)
 			case actNextSelected, actPrevSelected:
 				if len(t.selected) > 0 {
 					total := t.merger.Length()

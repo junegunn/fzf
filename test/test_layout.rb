@@ -175,12 +175,12 @@ class TestLayout < TestInteractive
   end
 
   def test_height_mouse_after_resize
-    assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '80', '-y', '40')
+    assert tmux.resize(width: 80, height: 40)
     # Start near the bottom so that shrinking the window moves fzf up
     tmux.send_keys "printf '\\033[H\\033[2J'; seq 34; seq 100 | #{fzf('--height=40%')}", :Enter
     tmux.until { |lines| assert_includes lines, '  14' }
 
-    assert system('tmux', 'resize-window', '-t', tmux.win, '-x', '80', '-y', '35')
+    assert tmux.resize(width: 80, height: 35)
     lines = tmux.until do |lines|
       assert_includes lines, '  12'
       refute_includes lines, '  14'
@@ -2048,6 +2048,19 @@ class TestLayout < TestInteractive
     tmux.send_keys :Space
     tmux.until do |lines|
       lines.any_include?(/\A│\s+1\s+│\z/) && lines.any_include?(/\A│\s+tada\s+│\z/)
+    end
+  end
+
+  def test_inline_change_header_lines_grows_slot
+    tmux.send_keys "seq 100 | #{FZF} --reverse --list-border --header-lines 1 --header-lines-border inline " \
+                   "--preview 'echo PREVIEW' --preview-window down,60% --bind 'space:change-header-lines(3)'", :Enter
+    tmux.until { |lines| assert_includes lines[5], '> 2 ' }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[3], ' 1 '
+      assert_includes lines[4], ' 2 '
+      assert_includes lines[5], ' 3 '
+      assert_includes lines[7], '> 4 '
     end
   end
 

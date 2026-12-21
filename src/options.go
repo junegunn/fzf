@@ -371,20 +371,30 @@ type labelOpts struct {
 }
 
 type previewOpts struct {
-	command     string
-	position    windowPosition
-	size        sizeSpec
-	scroll      string
-	hidden      bool
-	wrap        bool
-	wrapWord    bool
-	cycle       bool
-	follow      bool
-	info        bool
-	border      tui.BorderShape
-	headerLines int
-	threshold   int
-	alternative *previewOpts
+	command       string
+	position      windowPosition
+	size          sizeSpec
+	dragSize      int  // Inner size in cells after a drag, or zero to use size
+	restoreHidden bool // A one-off preview temporarily revealed a hidden alternative
+	scroll        string
+	hidden        bool
+	wrap          bool
+	wrapWord      bool
+	cycle         bool
+	follow        bool
+	info          bool
+	border        tui.BorderShape
+	headerLines   int
+	threshold     int
+	alternative   *previewOpts
+}
+
+func (o previewOpts) clone() previewOpts {
+	if o.alternative != nil {
+		alt := *o.alternative
+		o.alternative = &alt
+	}
+	return o
 }
 
 func (o *previewOpts) Visible() bool {
@@ -392,6 +402,7 @@ func (o *previewOpts) Visible() bool {
 }
 
 func (o *previewOpts) Toggle() {
+	o.restoreHidden = false
 	o.hidden = !o.hidden
 }
 
@@ -536,7 +547,9 @@ const (
 func (o *previewOpts) compare(active *previewOpts, b *previewOpts) previewOptsCompare {
 	a := o
 
-	sameThreshold := o.position == b.position && o.threshold == b.threshold
+	// The configured size and border determine which side of the threshold
+	// the preview falls on, even when the alternative itself is unchanged.
+	sameThreshold := o.position == b.position && o.threshold == b.threshold && o.size == b.size && o.border == b.border
 	// Alternative layout is being used
 	if o.alternative == active {
 		a = active
@@ -556,7 +569,7 @@ func (o *previewOpts) compare(active *previewOpts, b *previewOpts) previewOptsCo
 		return previewOptsDifferentLayout
 	}
 
-	if !(a.size == b.size && a.position == b.position && a.border == b.border && a.hidden == b.hidden) {
+	if !(a.size == b.size && a.dragSize == b.dragSize && a.position == b.position && a.border == b.border && a.hidden == b.hidden) {
 		return previewOptsDifferentLayout
 	}
 

@@ -1130,9 +1130,10 @@ e.g.
      fzf \-\-preview 'bat \-\-style=full \-\-color=always {}' \-\-preview\-window '~3'\fR
 .RE
 
-* You can specify an alternative set of options that are used only when the size
-  of the preview window is below a certain threshold. Note that only one
-  alternative layout is allowed.
+* You can specify one alternative layout to use when the preview window falls
+below a size threshold. fzf checks the threshold using the configured preview
+size for the current terminal dimensions. Dragging the preview border does
+not trigger a layout change.
 
 .RS
 e.g.

@@ -152,21 +152,35 @@ class Tmux
     go(%W[select-window -t #{win}])
   end
 
+  def resize(width: nil, height: nil)
+    args = %W[tmux resize-window -t #{win}]
+    args.push('-x', width.to_s) if width
+    args.push('-y', height.to_s) if height
+    system(*args)
+  end
+
   def send_keys(*args)
     go(%W[send-keys -t #{win}] + args.map(&:to_s))
   end
 
-  # Simulate a mouse click at the given 1-based column and row using the SGR mouse protocol
+  def click(col, row, button: 0)
+    send_mouse("\e[<#{button};#{col};#{row}M\e[<#{button};#{col};#{row}m")
+  end
+
+  def drag(col, row, to_col, to_row)
+    send_mouse("\e[<0;#{col};#{row}M\e[<32;#{to_col};#{to_row}M\e[<0;#{to_col};#{to_row}m")
+  end
+
+  # Simulate mouse events at 1-based columns and rows using the SGR mouse protocol
   # (xterm mouse mode 1006, which fzf enables). The escape sequence is injected as literal
   # keystrokes via tmux, and fzf parses it like a real terminal mouse event.
   #
   # tmux's own mouse handling intercepts these sequences when `set -g mouse on`, so we toggle
-  # mouse off for the duration of the click and restore the previous state afterwards.
-  def click(col, row, button: 0)
+  # mouse off for the duration of the gesture and restore the previous state afterwards.
+  def send_mouse(seq)
     prev = go(%w[show-options -gv mouse]).first
     go(%w[set-option -g mouse off])
     begin
-      seq = "\e[<#{button};#{col};#{row}M\e[<#{button};#{col};#{row}m"
       go(%W[send-keys -t #{win} -l #{seq}])
     ensure
       go(%W[set-option -g mouse #{prev}]) if prev && !prev.empty?
