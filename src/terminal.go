@@ -7383,7 +7383,9 @@ func (t *Terminal) Loop() error {
 	previewDraggingPos := -1
 	barDragging := false
 	pbarDragging := false
-	pborderDragging := -1
+	var pborderDragPos windowPosition
+	var pborderDragArea [2]int
+	pborderDragSize := -1
 	wasDown := false
 	pmx, pmy := -1, -1
 	needBarrier := true
@@ -8684,7 +8686,7 @@ func (t *Terminal) Loop() error {
 				}
 				if !me.Down || !t.hasPreviewWindow() {
 					pbarDragging = false
-					pborderDragging = -1
+					pborderDragSize = -1
 					previewDraggingPos = -1
 				}
 
@@ -8722,7 +8724,8 @@ func (t *Terminal) Loop() error {
 				}
 
 				// Preview scrollbar dragging
-				if t.hasPreviewWindow() && me.Down && (pbarDragging || click && mx == t.pwindow.Left()+t.pwindow.Width() && t.pwindow.EncloseY(my)) {
+				if t.hasPreviewWindow() && len(t.scrollbar) > 0 && me.Down &&
+					(pbarDragging || click && mx == t.pwindow.Left()+t.pwindow.Width() && t.pwindow.EncloseY(my)) {
 					scroll := t.previewScroll()
 					y := my - t.pwindow.Top() - scroll.headerRows
 					if pbarDragging || y >= 0 {
@@ -8740,105 +8743,59 @@ func (t *Terminal) Loop() error {
 					}
 				}
 
-				// Preview border dragging (resizing)
-				if t.hasPreviewWindow() && pborderDragging < 0 && click {
-					switch t.activePreviewOpts.position {
-					case posUp:
-						if t.pborder.Enclose(my, mx) && my == t.pborder.Top()+t.pborder.Height()-1 {
-							pborderDragging = 0
-						} else if t.listBorderShape.HasTop() && t.pborder.EncloseX(mx) && my == t.wborder.Top() {
-							pborderDragging = 1
-						}
-					case posDown:
-						if t.pborder.Enclose(my, mx) && my == t.pborder.Top() {
-							pborderDragging = 0
-						} else if t.listBorderShape.HasBottom() && t.pborder.EncloseX(mx) && my == t.wborder.Top()+t.wborder.Height()-1 {
-							pborderDragging = 1
-						}
-					case posLeft:
-						if t.pborder.Enclose(my, mx) && mx == t.pborder.Left()+t.pborder.Width()-1 {
-							pborderDragging = 0
-						} else if t.listBorderShape.HasLeft() && t.pborder.EncloseY(my) && mx == t.wborder.Left() {
-							pborderDragging = 1
-						}
-					case posRight:
-						if t.pborder.Enclose(my, mx) && mx == t.pborder.Left() {
-							pborderDragging = 0
-						} else if t.listBorderShape.HasRight() && t.pborder.EncloseY(my) && mx == t.wborder.Left()+t.wborder.Width()-1 {
-							pborderDragging = 1
-						}
-					case posNext:
+				// Drag either the preview border or the facing list border.
+				// Input, header and footer rows can separate the two, so measure
+				// movement from the mouse press, regardless of the border used.
+				if t.hasPreviewWindow() && (click || pborderDragSize >= 0) {
+					area := [2]int{t.areaColumns, t.areaLines}
+					pos := t.activePreviewOpts.position
+					if pos == posNext {
+						pos = posDown
 						if t.layout == layoutReverse {
-							if t.pborder.Enclose(my, mx) && my == t.pborder.Top()+t.pborder.Height()-1 {
-								pborderDragging = 0
-							} else if t.listBorderShape.HasTop() && t.pborder.EncloseX(mx) && my == t.wborder.Top() {
-								pborderDragging = 1
-							}
-						} else {
-							if t.pborder.Enclose(my, mx) && my == t.pborder.Top() {
-								pborderDragging = 0
-							} else if t.listBorderShape.HasBottom() && t.pborder.EncloseX(mx) && my == t.wborder.Top()+t.wborder.Height()-1 {
-								pborderDragging = 1
-							}
+							pos = posUp
 						}
 					}
-				}
-
-				if t.hasPreviewWindow() && pborderDragging >= 0 {
-					var newSize int
-					var prevSize int
-					switch t.activePreviewOpts.position {
-					case posLeft:
-						prevSize = t.pwindow.Width()
-						diff := t.pborder.Width() - prevSize
-						newSize = mx - t.pborder.Left() - diff + 1
-					case posUp:
-						prevSize = t.pwindow.Height()
-						diff := t.pborder.Height() - prevSize
-						newSize = my - t.pborder.Top() - diff + 1
-					case posDown:
-						prevSize = t.pwindow.Height()
-						offset := my - t.pborder.Top()
-						newSize = prevSize - offset
-					case posRight:
-						prevSize = t.pwindow.Width()
-						offset := mx - t.pborder.Left()
-						newSize = prevSize - offset
-					case posNext:
-						prevSize = t.pwindow.Height()
-						// In posNext, header/header-lines sections may sit
-						// between preview and list. When the list border is
-						// dragged (pborderDragging == 1), subtract that gap
-						// so the initial click does not jump.
-						headerGap := 0
-						if pborderDragging == 1 && t.wborder != nil {
-							if t.layout == layoutReverse {
-								headerGap = t.wborder.Top() - (t.pborder.Top() + t.pborder.Height())
-							} else {
-								headerGap = t.pborder.Top() - (t.wborder.Top() + t.wborder.Height())
-							}
+					size, delta := t.pwindow.Height(), my-pmy
+					if pos == posLeft || pos == posRight {
+						size, delta = t.pwindow.Width(), mx-pmx
+					}
+					if pos == posDown || pos == posRight {
+						delta = -delta
+					}
+					if click {
+						var onBorder bool
+						switch pos {
+						case posUp:
+							onBorder = t.pborder.EncloseX(mx) && (my == t.pborder.Top()+t.pborder.Height()-1 ||
+								t.listBorderShape.HasTop() && my == t.wborder.Top())
+						case posDown:
+							onBorder = t.pborder.EncloseX(mx) && (my == t.pborder.Top() ||
+								t.listBorderShape.HasBottom() && my == t.wborder.Top()+t.wborder.Height()-1)
+						case posLeft:
+							onBorder = t.pborder.EncloseY(my) && (mx == t.pborder.Left()+t.pborder.Width()-1 ||
+								t.listBorderShape.HasLeft() && mx == t.wborder.Left())
+						case posRight:
+							onBorder = t.pborder.EncloseY(my) && (mx == t.pborder.Left() ||
+								t.listBorderShape.HasRight() && mx == t.wborder.Left()+t.wborder.Width()-1)
 						}
-						if t.layout == layoutReverse {
-							diff := t.pborder.Height() - prevSize
-							newSize = my - t.pborder.Top() - diff + 1 - headerGap
-						} else {
-							offset := my - t.pborder.Top()
-							newSize = prevSize - offset - headerGap
+						if onBorder {
+							pborderDragSize, pborderDragPos, pborderDragArea = size, pos, area
 						}
 					}
-					newSize -= pborderDragging
-					if newSize < 1 {
-						newSize = 1
-					}
-
-					if prevSize == newSize {
+					if pborderDragSize >= 0 {
+						// The press coordinates and size belong to the old layout,
+						// even if the preview stayed on the same side after a resize.
+						if pos != pborderDragPos || area != pborderDragArea {
+							pborderDragSize = -1
+							break
+						}
+						if newSize := max(1, pborderDragSize+delta); newSize != size {
+							t.activePreviewOpts.dragSize = newSize
+							updatePreviewWindow(t.previewMode)
+							req(reqPreviewRefresh)
+						}
 						break
 					}
-
-					t.activePreviewOpts.dragSize = newSize
-					updatePreviewWindow(t.previewMode)
-					req(reqPreviewRefresh)
-					break
 				}
 
 				// Inside the input window

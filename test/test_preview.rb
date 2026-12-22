@@ -917,6 +917,64 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], '==1==' }
   end
 
+  def test_drag_list_border_next_to_borderless_preview
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --list-border rounded --no-scrollbar --preview 'seq 100' --preview-window left,50%,border-none", :Enter
+    tmux.until { |lines| assert_equal 40, lines.first&.index('╭') }
+    tmux.drag(41, 3, 45, 3)
+    tmux.until do |lines|
+      assert_equal 44, lines.first&.index('╭')
+      assert_includes lines.first, '1/100'
+    end
+  end
+
+  def test_drag_list_border_across_footer
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 100 | #{FZF} --reverse --style full:rounded --footer FOOTER --preview 'echo PREVIEW' " \
+                   "--preview-window down,30% --bind 'space:change-prompt(READY)'", :Enter
+    tmux.until { |lines| assert_includes lines[18], 'PREVIEW' }
+    # The footer occupies three rows between the list and preview borders.
+    tmux.click(10, 14)
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[1], 'READY'
+      assert_includes lines[18], 'PREVIEW'
+    end
+    tmux.drag(20, 14, 20, 12)
+    tmux.until { |lines| assert_includes lines[16], 'PREVIEW' }
+  end
+
+  def test_drag_list_border_below_top_preview
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 100 | #{FZF} --style full:rounded --footer FOOTER --preview 'echo PREVIEW' --preview-window up,30%", :Enter
+    tmux.until { |lines| assert_includes lines[8], 'FOOTER' }
+    tmux.drag(10, 11, 10, 13)
+    tmux.until do |lines|
+      assert_includes lines[10], 'FOOTER'
+      assert lines[12].start_with?('╭')
+    end
+  end
+
+  def test_resize_terminal_during_preview_drag
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo PREVIEW' --preview-border rounded --preview-window right,50% " \
+                   "--bind 'space:change-prompt(READY)'", :Enter
+    tmux.until { |lines| assert_equal 40, lines.first&.index('╭') }
+    tmux.send_mouse("\e[<0;41;10M\e[<32;45;10M")
+    tmux.until { |lines| assert_equal 44, lines.first&.index('╭') }
+    assert tmux.resize(width: 120)
+    tmux.until { |lines| assert_equal 84, lines.first&.index('╭') }
+    # The old drag must stop. A new press should resize the preview normally.
+    tmux.send_mouse("\e[<32;49;10M\e[<0;49;10m")
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines.last, 'READY'
+      assert_equal 84, lines.first&.index('╭')
+    end
+    tmux.drag(85, 10, 89, 10)
+    tmux.until { |lines| assert_equal 88, lines.first&.index('╭') }
+  end
+
   def test_drag_preview_across_layout_threshold
     assert tmux.resize(width: 120, height: 40)
     tmux.send_keys "seq 100 | #{FZF} --preview 'seq 100' --preview-border=rounded --preview-window 'right,40%,<30(down,40%)'", :Enter
