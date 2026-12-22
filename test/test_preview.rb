@@ -841,6 +841,111 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], 'item=2 ' }
   end
 
+  def test_change_preview_window_applies_scroll_from_zero
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "echo 22 | #{FZF} --preview 'seq 100; echo {} >> #{tempname}' --preview-window 'right,0,+{1}/2' " \
+                   "--bind 'space:change-preview-window(50%|0),j:preview-down,t:preview-top'", :Enter
+    wait { assert_path_exists tempname }
+    tmux.send_keys :Space
+    # The preview has 22 rows, so the initial offset is 22 - 11.
+    tmux.until { |lines| assert_includes lines[1], ' 11/100 ' }
+    tmux.send_keys :j
+    tmux.until { |lines| assert_includes lines[1], ' 12/100 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_equal '>', lines.last }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 12/100 ' }
+    # A deliberate jump to the top is also a manual scroll position.
+    tmux.send_keys :t
+    tmux.until { |lines| assert_includes lines[1], ' 1/100 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_equal '>', lines.last }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 1/100 ' }
+    assert_equal %w[22], File.readlines(tempname, chomp: true)
+  end
+
+  def test_change_preview_window_from_zero_while_streaming
+    # Allow the first chunk to reach the zero-sized preview before opening it.
+    preview = "seq 10; sleep 0.3; touch #{tempname}; cat #{FIFONAME} >/dev/null; seq 11 100"
+    tmux.send_keys "seq 5 | #{FZF} --preview '#{preview}' --preview-window '0,+51' " \
+                   "--bind 'space:change-preview-window(50%)+change-prompt(OPEN)'", :Enter
+    wait { assert_path_exists tempname }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines.last, 'OPEN' }
+    File.write(FIFONAME, "\n")
+    tmux.until { |lines| assert_includes lines[1], ' 51/100 ' }
+  end
+
+  def test_preview_clear_at_zero_resets_scroll
+    tmux.send_keys "seq 5 | #{FZF} --preview 'printf \"\\033[2J\"; seq 100; touch #{tempname}' " \
+                   "--preview-window '0,+51' --bind 'space:change-preview-window(50%)'", :Enter
+    wait { assert_path_exists tempname }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 1/100 ' }
+  end
+
+  def test_change_preview_window_scroll_after_clear
+    preview = "printf \"\\033[2J\"; seq 30; cat #{FIFONAME} >/dev/null; seq 31 100"
+    tmux.send_keys "echo 51 | #{FZF} --preview '#{preview}' --preview-window '+11' " \
+                   "--bind 'space:change-preview-window(+{1})'", :Enter
+    tmux.until { |lines| assert_includes lines[1], ' 1/30 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 30/30 ' }
+    File.write(FIFONAME, "\n")
+    tmux.until { |lines| assert_includes lines[1], ' 51/100 ' }
+  end
+
+  def test_change_preview_window_changes_scroll_at_zero
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --preview-window '50%,+11' " \
+                   "--bind 'space:change-preview-window(0,+51|50%,+51)'", :Enter
+    tmux.until { |lines| assert_includes lines[1], ' 11/100 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_equal '>', lines.last }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 51/100 ' }
+  end
+
+  def test_preview_fractional_offset_with_streaming_header
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 3; cat #{FIFONAME} >/dev/null; seq 4 100' " \
+                   "--preview-window '~3,+14/2'", :Enter
+    tmux.until { |lines| assert_includes lines[1], '│ 3 ' }
+    File.write(FIFONAME, "\n")
+    # Once the header is fixed, half the remaining 19 rows is 9.
+    tmux.until do |lines|
+      assert_includes lines[1], ' 5/100 '
+      assert_includes lines[4], '│ 5 '
+    end
+  end
+
+  def test_pending_offset_keeps_visible_preview_streaming
+    preview = "echo 1; cat #{FIFONAME} >/dev/null; seq 2 70; cat #{FIFONAME} >/dev/null; seq 71 120"
+    tmux.send_keys "seq 5 | #{FZF} --preview '#{preview}' " \
+                   "--bind 'space:change-preview-window(+101)+change-prompt(READY),t:preview-top+change-prompt(TOP)'", :Enter
+    tmux.until { |lines| assert_includes lines[1], '│ 1 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines.last, 'READY' }
+    File.write(FIFONAME, "\n")
+    tmux.until { |lines| assert_includes lines[1], ' 1/70 ' }
+    tmux.send_keys :t
+    tmux.until { |lines| assert_includes lines.last, 'TOP' }
+    File.write(FIFONAME, "\n")
+    tmux.until { |lines| assert_includes lines[1], ' 1/120 ' }
+  end
+
+  def test_manual_scroll_cancels_pending_preview_offset
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 30; cat #{FIFONAME} >/dev/null; seq 31 100' " \
+                   "--bind 'space:change-preview-window(+51),t:preview-top'", :Enter
+    tmux.until { |lines| assert_includes lines[1], ' 1/30 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 30/30 ' }
+    tmux.send_keys :t
+    tmux.until { |lines| assert_includes lines[1], ' 1/30 ' }
+    File.write(FIFONAME, "\n")
+    tmux.until { |lines| assert_includes lines[1], ' 1/100 ' }
+  end
+
   def test_change_preview_window_applies_active_scroll
     assert tmux.resize(width: 80, height: 24)
     tmux.send_keys "seq 100 | #{FZF} --preview 'seq 100' --preview-window 'right,40%,+4,<40(left,40%,+11)' " \
@@ -1006,6 +1111,48 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], ' 4/100 ' }
     tmux.send_keys :Space
     tmux.until { |lines| assert_includes lines[1], ' 4/100 ' }
+  end
+
+  def test_preview_offset_survives_header_change
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --preview-window '+11' " \
+                   "--bind 'space:change-preview-window(~12|~0)'", :Enter
+    tmux.until { |lines| assert_includes lines[1], ' 11/100 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 13/100 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 11/100 ' }
+  end
+
+  def test_resize_preserves_offset_at_fixed_header
+    assert tmux.resize(width: 120, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --preview-window 'right,50%,+11,<50(left,40%,~10)'", :Enter
+    tmux.until { |lines| assert_includes lines[1], '│ 11 ' }
+    assert tmux.resize(width: 80)
+    tmux.until { |lines| assert_includes lines[11], '│ 11 ' }
+    assert tmux.resize(width: 120)
+    tmux.until { |lines| assert_includes lines[1], '│ 11 ' }
+  end
+
+  def test_preview_top_survives_header_change
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --preview-window '~2,+51' " \
+                   "--bind 't:preview-top,space:change-preview-window(~0|~3)'", :Enter
+    tmux.until { |lines| assert_includes lines[1], ' 51/100 ' }
+    tmux.send_keys :t
+    tmux.until { |lines| assert_includes lines[1], ' 3/100 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 1/100 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 4/100 ' }
+  end
+
+  def test_preview_header_removed_at_zero
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --preview-window '~3' " \
+                   "--bind 'space:change-preview-window(0|50%,~0)'", :Enter
+    tmux.until { |lines| assert_includes lines[1], ' 4/100 ' }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_equal '>', lines.last }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[1], ' 1/100 ' }
   end
 
   def test_drag_respects_hidden_alternative_on_resize
