@@ -4309,8 +4309,11 @@ func (t *Terminal) printItem(result Result, line int, maxLine int, index int, cu
 }
 
 func (t *Terminal) trimRight(runes []rune, width int) ([]rune, bool) {
-	// We start from the beginning to handle tab characters
-	_, overflowIdx := util.RunesWidth(runes, 0, t.tabstop, width)
+	return t.trimRightFrom(runes, 0, width)
+}
+
+func (t *Terminal) trimRightFrom(runes []rune, prefixWidth int, width int) ([]rune, bool) {
+	_, overflowIdx := util.RunesWidth(runes, prefixWidth, t.tabstop, width)
 	if overflowIdx >= 0 {
 		return runes[:overflowIdx], true
 	}
@@ -5234,41 +5237,30 @@ func (t *Terminal) previewBottomOffset() int {
 	return headerLines
 }
 
-// previewLineHeight estimates the number of visual lines a preview content line
-// occupies when wrapping is enabled.
+// previewLineHeight counts the rows used by a wrapped preview line.
 func (t *Terminal) previewLineHeight(line string, maxWidth int) int {
 	if maxWidth <= 0 {
 		return 1
 	}
 
+	line = strings.Trim(line, "\r\n")
 	subLines := []string{line}
 	if t.activePreviewOpts.wrapWord {
 		subLines = t.wordWrapAnsiLine(line, maxWidth, t.previewWrapSignWidth)
 	}
 
-	// Only the first row gets the full width. A long word can also
-	// character-wrap, with a wrap sign on each continuation row.
-	contWidth := max(1, maxWidth-t.previewWrapSignWidth)
-	total := 0
-	prefixWidth, cols := 0, maxWidth
+	// A wide character can leave an unused column at a line break.
+	// Expand tabs before character wrapping, as renderPreviewText does.
+	total, prefixWidth := 0, 0
 	for _, sub := range subLines {
-		total++
-		if remaining := t.ansiLineWidth(sub, prefixWidth) - cols; remaining > 0 {
-			total += (remaining + contWidth - 1) / contWidth
+		text, _, _ := extractColor(sub, nil, nil)
+		if strings.Contains(text, "\t") {
+			text, _ = t.processTabsStr(text, prefixWidth)
 		}
-		prefixWidth, cols = t.previewWrapSignWidth, contWidth
+		total += tui.WrappedLineCount(text, prefixWidth, maxWidth, t.tabstop, t.previewWrapSignWidth)
+		prefixWidth = t.previewWrapSignWidth
 	}
 	return total
-}
-
-// ansiLineWidth computes the display width of a string, skipping ANSI escape sequences.
-// prefixWidth is the visual offset where the content starts (e.g. wrap sign width for
-// continuation lines), used for correct tab stop alignment.
-func (t *Terminal) ansiLineWidth(line string, prefixWidth int) int {
-	line = strings.TrimSuffix(line, "\n")
-	trimmed, _, _ := extractColor(line, nil, nil)
-	_, width := t.processTabsStr(trimmed, prefixWidth)
-	return width - prefixWidth
 }
 
 func (t *Terminal) wordWrapAnsiLine(line string, maxWidth int, wrapSignWidth int) []string {
@@ -5491,17 +5483,18 @@ Loop:
 					printWrapSign()
 				}
 
+				// Expand tabs from the start of the logical line, even if
+				// an ANSI escape happens to fall at a wrap boundary.
 				prefixWidth := t.pwindow.X()
 				var url *url
 				_, _, ansi = extractColor(subLine, ansi, func(str string, ansi *ansiState) bool {
 					if len(str) > 0 && fillRet == tui.FillNextLine {
 						printWrapSign()
-						prefixWidth = t.pwindow.X()
 					}
 					trimmed := []rune(str)
 					isTrimmed := false
 					if !wrap {
-						trimmed, isTrimmed = t.trimRight(trimmed, maxWidth-t.pwindow.X())
+						trimmed, isTrimmed = t.trimRightFrom(trimmed, prefixWidth, maxWidth-prefixWidth)
 					}
 					if url == nil && ansi != nil && ansi.url != nil {
 						url = ansi.url

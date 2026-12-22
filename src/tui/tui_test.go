@@ -40,6 +40,15 @@ func TestWrapLine(t *testing.T) {
 	if len(lines) != 1 || lines[0].DisplayWidth != 8 {
 		t.Errorf("Tab: %v", lines)
 	}
+
+	// A double-width character cannot use the last column on either row.
+	lines = WrapLine("漢漢漢漢", 0, 5, 8, 2)
+	if len(lines) != 3 || lines[0].Text != "漢漢" || lines[1].Text != "漢" || lines[2].Text != "漢" {
+		t.Errorf("Wide characters: %v", lines)
+	}
+	if got := WrappedLineCount("漢漢漢漢", 0, 5, 8, 2); got != len(lines) {
+		t.Errorf("Counted %d rows, rendered %d", got, len(lines))
+	}
 }
 
 func TestHexToColor(t *testing.T) {

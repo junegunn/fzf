@@ -258,6 +258,18 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], ' +       green ' }
   end
 
+  def test_preview_nowrap_truncates_colored_tabs_at_actual_column
+    assert tmux.resize(width: 80, height: 12)
+    # The first tab would advance to column 16. The second needs just one space.
+    preview = 'printf "1234567\033[31mA\tZ\033[0m\n1234567\033[31m\tfits\033[0m\n"; seq 7; echo END'
+    tmux.send_keys "seq 5 | #{FZF} --tabstop 8 --preview '#{preview}' --preview-window right,15,nowrap", :Enter
+    tmux.until do |lines|
+      assert_includes lines[1], ' 1234567A '
+      assert_includes lines[2], ' 1234567 fits '
+      assert_includes lines[-2], ' END '
+    end
+  end
+
   def test_preview_bindings_with_default_preview
     tmux.send_keys "seq 10 | #{FZF} --preview 'echo [{}]' --bind 'a:preview(echo [{}{}]),b:preview(echo [{}{}{}]),c:refresh-preview'", :Enter
     tmux.until { |lines| lines.match_count == 10 }
@@ -473,6 +485,31 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[-2], ' 100 ' }
     tmux.send_keys :t
     tmux.until { |lines| assert_includes lines[4], ' 1 ' }
+    tmux.send_keys :b
+    tmux.until { |lines| assert_includes lines[-2], ' 100 ' }
+  end
+
+  def test_preview_bottom_with_double_width_header
+    assert tmux.resize(width: 80, height: 12)
+    # Only 17 characters fit on the first row and 16 after the wrap sign.
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo #{'漢' * 34}; seq 100' " \
+                   "--preview-window 'right,35,~1,wrap,follow' --bind 't:preview-top,b:preview-bottom,w:toggle-preview-wrap-word'", :Enter
+    tmux.until { |lines| assert_includes lines[-2], ' 100 ' }
+    tmux.send_keys :w, :t
+    tmux.until { |lines| assert_includes lines[4], ' 1 ' }
+    tmux.send_keys :b
+    tmux.until { |lines| assert_includes lines[-2], ' 100 ' }
+  end
+
+  def test_preview_bottom_with_colored_tab_in_wrapped_header
+    assert tmux.resize(width: 80, height: 12)
+    # A color change at the wrap boundary should leave the tab one column wide.
+    preview = 'printf "%039d\033[31m\t%032d\033[0m\n" 0 0; seq 100'
+    tmux.send_keys "seq 5 | #{FZF} --tabstop 8 --preview '#{preview}' " \
+                   "--preview-window 'right,39,~1,wrap,follow' --bind 't:preview-top,b:preview-bottom'", :Enter
+    tmux.until { |lines| assert_includes lines[-2], ' 100 ' }
+    tmux.send_keys :t
+    tmux.until { |lines| assert_includes lines[3], ' 1 ' }
     tmux.send_keys :b
     tmux.until { |lines| assert_includes lines[-2], ' 100 ' }
   end

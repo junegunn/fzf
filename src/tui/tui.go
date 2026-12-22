@@ -1493,36 +1493,54 @@ type WrappedLine struct {
 // WrapLine splits a single line (no embedded \n) into visual lines
 // that fit within initialMax columns. Character-level wrapping only.
 func WrapLine(input string, prefixLength int, initialMax int, tabstop int, wrapSignWidth int) []WrappedLine {
-	lines := []WrappedLine{}
+	lines, _ := wrapLine(input, prefixLength, initialMax, tabstop, wrapSignWidth, true)
+	return lines
+}
+
+// WrappedLineCount counts the rows WrapLine would produce without building them.
+func WrappedLineCount(input string, prefixLength int, initialMax int, tabstop int, wrapSignWidth int) int {
+	_, count := wrapLine(input, prefixLength, initialMax, tabstop, wrapSignWidth, false)
+	return count
+}
+
+func wrapLine(input string, prefixLength int, initialMax int, tabstop int, wrapSignWidth int, render bool) ([]WrappedLine, int) {
+	var lines []WrappedLine
+	var line strings.Builder
+	count := 0
 	width := 0
-	line := ""
+	flush := func() {
+		if render {
+			lines = append(lines, WrappedLine{line.String(), width})
+			line.Reset()
+		}
+		count++
+	}
 	gr := uniseg.NewGraphemes(input)
 	maxWidth := initialMax
 	contMax := max(1, initialMax-wrapSignWidth)
 	for gr.Next() {
-		rs := gr.Runes()
-		str := string(rs)
-		var w int
-		if len(rs) == 1 && rs[0] == '\t' {
+		w := gr.Width()
+		switch gr.Str() {
+		case "\t":
 			w = tabstop - (prefixLength+width)%tabstop
-			str = strings.Repeat(" ", w)
-		} else if rs[0] == '\r' {
-			w++
-		} else {
-			w = uniseg.StringWidth(str)
+		case "\r":
+			w = 1
 		}
-		width += w
-
-		if prefixLength+width <= maxWidth {
-			line += str
-		} else {
-			lines = append(lines, WrappedLine{string(line), width - w})
-			line = str
+		if prefixLength+width+w > maxWidth {
+			flush()
 			prefixLength = 0
-			width = w
+			width = 0
 			maxWidth = contMax
 		}
+		if render {
+			if gr.Str() == "\t" {
+				line.WriteString(strings.Repeat(" ", w))
+			} else {
+				line.WriteString(string(gr.Runes()))
+			}
+		}
+		width += w
 	}
-	lines = append(lines, WrappedLine{string(line), width})
-	return lines
+	flush()
+	return lines, count
 }
