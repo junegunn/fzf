@@ -682,9 +682,10 @@ type previewTextWindow struct {
 	text         strings.Builder
 }
 
-func (*previewTextWindow) Width() int { return 40 }
-func (w *previewTextWindow) X() int   { return w.column }
-func (w *previewTextWindow) Y() int   { return w.line }
+func (*previewTextWindow) Width() int  { return 40 }
+func (*previewTextWindow) Height() int { return 3 }
+func (w *previewTextWindow) X() int    { return w.column }
+func (w *previewTextWindow) Y() int    { return w.line }
 
 func (w *previewTextWindow) Move(y, x int) {
 	w.line, w.column = y, x
@@ -742,6 +743,99 @@ func TestPreviewWrappedImageWithUnknownPixelHeight(t *testing.T) {
 				t.Errorf("placeholder visible = %v, want %v", got, !tc.reserveWindow)
 			}
 		})
+	}
+}
+
+func TestPreviewLastPageBeforeDraw(t *testing.T) {
+	const image = "\x1b]1337;File=inline=1:AAAA\a"
+	const sixel = "\x1bPq#0~~--\x1b\\"
+	for _, tc := range []struct {
+		name   string
+		lines  []string
+		bottom int
+	}{
+		{"fits", []string{"one", "two", "three"}, 0},
+		{"image then text", []string{image, "after"}, 1},
+		{"text then image", []string{"before", image}, 1},
+		{"trailing blanks", []string{image, "\n", "\x1b[?25h"}, 0},
+		{"blank page after image", []string{"before", image, "\n", "\n", "\n", "\x1b[?25h"}, 1},
+		{"blank page after text", []string{"before", "text", "\n", "\n", "\n", "\n"}, 3},
+		{"cursor after image", []string{image + "\x1b[?25h", "\n"}, 0},
+		{"indented image", []string{"  " + image + "\n", ""}, 0},
+		{"sixel", []string{sixel, "after"}, 1},
+		{"wrapped sixel", []string{"\x1bPtmux;" + strings.ReplaceAll(sixel, "\x1b", "\x1b\x1b") + "\x1b\\", "after"}, 1},
+		{"unsafe sequence", []string{"\x1b]1337;File=inline=1:A\tB\a", "after"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{}}
+			term.previewer.lines = tc.lines
+			for _, wrap := range []bool{false, true} {
+				term.activePreviewOpts.wrap = wrap
+				if got := term.previewScroll().bottom; got != tc.bottom {
+					t.Errorf("wrap=%v: bottom=%d, want %d", wrap, got, tc.bottom)
+				}
+			}
+		})
+	}
+}
+
+func TestPreviewScrollAfterTrailingBlanks(t *testing.T) {
+	const image = "\x1b]1337;File=inline=1:AAAA\a"
+	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{}}
+	check := func(lines, bottom int) {
+		t.Helper()
+		scroll := term.previewScroll()
+		if scroll.bodyLines != lines || scroll.bottom != bottom {
+			t.Fatalf("got %+v, want %d body lines and bottom %d", scroll, lines, bottom)
+		}
+	}
+	term.previewer.lines = []string{"before", image}
+	check(2, 1)
+	term.previewer.lines = append(term.previewer.lines, "\n", "\x1b[?25h\n")
+	check(2, 1)
+	term.activePreviewOpts.wrap = true
+	check(2, 1)
+	// A new visible line makes the blanks in the middle significant again.
+	term.previewer.lines = append(term.previewer.lines, "\x1b[31mafter\x1b[m\n")
+	check(5, 2)
+	// Clearing the preview can replace the entire output at the same length.
+	term.previewer.version++
+	term.previewer.lines = []string{image, "\n", "\n", "\n", "\n"}
+	check(1, 0)
+}
+
+func BenchmarkPreviewScrollTrailingControls(b *testing.B) {
+	lines := make([]string, 100000)
+	for i := range lines {
+		lines[i] = "\x1b[0m\n"
+	}
+	lines[0] = "START\n"
+	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{}}
+	b.ResetTimer()
+	for range b.N {
+		term.previewer.version++
+		for n := 10000; n <= len(lines); n += 10000 {
+			term.previewer.lines = lines[:n]
+			term.previewScroll()
+		}
+	}
+}
+
+func TestPreviewSixelHeightAfterResize(t *testing.T) {
+	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{headerLines: 1}}
+	term.previewer.lines = []string{"\x1bPq#0~~--\x1b\\", "after"}
+	term.termSize = tui.TermSize{Lines: 24, PxHeight: 96}
+	if got := term.previewScroll().bottom; got != 1 {
+		t.Fatalf("three-row sixel plus text should overflow, got bottom=%d", got)
+	}
+	term.termSize.PxHeight = 144
+	if got := term.previewScroll(); got.bottom != 0 || got.headerLines != 0 {
+		t.Fatalf("the image should stay in the body and fit with the text, got %+v", got)
+	}
+	term.activePreviewOpts.headerLines = 0
+	term.previewer.lines = []string{"before", "\x1bPq#0~~--\x1b\\", "\x1b[?25h"}
+	if got := term.previewScroll().bottom; got != 0 {
+		t.Fatalf("cursor control after a two-row image should not push text off the page, got bottom=%d", got)
 	}
 }
 
