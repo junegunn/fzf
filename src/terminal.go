@@ -168,6 +168,7 @@ type waitState struct {
 	blocked   bool
 	blockedAt time.Time
 	pending   []*action
+	refresh   bool // an explicit preview refresh deferred until the search completes
 	searching bool // a search is in progress or the input is still loading
 }
 
@@ -6504,6 +6505,7 @@ func (t *Terminal) unblockWait() {
 func (t *Terminal) cancelWait() {
 	t.unblockWait()
 	t.wait.pending = nil
+	t.wait.refresh = false
 }
 
 // While waiting, keep showing streamed input (initial load or 'reload')
@@ -6987,22 +6989,24 @@ func (t *Terminal) Loop() error {
 	// same item, list and query. Both loops access these under t.mutex.
 	previewIndex := minItem.Index()
 	var previewListVersion int64 = -1
-	var previewQuery string
+	var previewQuery, previewResultQuery string
 	var previewMerger *Merger
+	previewResultsReady := func() bool {
+		paused, query := t.searchInput()
+		return paused || string(query) == t.resultQuery
+	}
 	enqueuePreview := func(command string, oneOff bool) {
+		// A streamed result or one-off preview can satisfy the request
+		// before the actions following wait resume.
+		t.wait.refresh = false
 		previewMerger = nil
 		if len(command) == 0 || !t.canPreview() {
-			return
-		}
-		// A change binding or a layout redraw can run before the search
-		// catches up. Let reqList refresh the preview with matching results.
-		if paused, query := t.searchInput(); !oneOff && !paused && string(query) != t.resultQuery {
-			previewListVersion = -1
 			return
 		}
 		previewIndex = t.currentIndex()
 		previewListVersion = t.version
 		previewQuery = string(t.input)
+		previewResultQuery = t.resultQuery
 		_, list := t.buildPlusList(command, false)
 		// Only the default preview should follow subsequent result sets.
 		if !oneOff && list[2] != nil {
@@ -7011,8 +7015,15 @@ func (t *Terminal) Loop() error {
 		t.cancelPreview()
 		t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, list, t.environForPreview(), previewQuery, t.lastAction, t.promptString})
 	}
-	refreshPreview := func() {
+	refreshPreview := func() bool {
+		// A change binding or a layout redraw can run before the search
+		// catches up. Let reqList refresh the preview with matching results.
+		if t.canPreview() && !previewResultsReady() {
+			previewListVersion = -1
+			return false
+		}
 		enqueuePreview(t.previewOpts.command, false)
+		return true
 	}
 
 	go func() { // Render loop
@@ -7316,6 +7327,22 @@ func (t *Terminal) Loop() error {
 	// loop-end reload/event dispatch reads.
 	events := []util.EventType{}
 	changed := false
+	// Coalesce default refreshes until the end of the binding, but start
+	// the preview before a synchronous command that may depend on it.
+	const (
+		noRefresh = iota
+		refreshPending
+		refreshStarted
+	)
+	refresh := noRefresh
+	flushPreview := func() {
+		if refresh == refreshPending {
+			// The search is dispatched only after the binding returns.
+			// A synchronous command may be waiting for this preview.
+			enqueuePreview(t.previewOpts.command, false)
+			refresh = refreshStarted
+		}
+	}
 	// Disabling search can cancel a request to resume it, but must not
 	// discard a query edit or another change that wait is counting on.
 	resumeSearch := false
@@ -7379,6 +7406,7 @@ func (t *Terminal) Loop() error {
 	for loopIndex := int64(0); looping; loopIndex++ {
 		events = []util.EventType{}
 		changed = false
+		refresh = noRefresh
 		resumeSearch = false
 		newNth = nil
 		newWithNth = nil
@@ -7640,6 +7668,7 @@ func (t *Terminal) Loop() error {
 					t.captureAsync(*a, firstLineOnly, callback)
 				} else if a.t >= actTransform {
 					// transform-*
+					flushPreview()
 					if firstLineOnly {
 						callback(t.captureLine(a.a))
 					} else {
@@ -7730,8 +7759,10 @@ func (t *Terminal) Loop() error {
 					changed = true
 				}
 			case actExecute, actExecuteSilent:
+				flushPreview()
 				t.executeCommand(a.a, false, a.t == actExecuteSilent, false, false, "")
 			case actExecuteMulti:
+				flushPreview()
 				t.executeCommand(a.a, true, false, false, false, "")
 			case actInvalid:
 				t.mutex.Unlock()
@@ -7757,7 +7788,7 @@ func (t *Terminal) Loop() error {
 				if act {
 					togglePreview()
 					if t.canPreview() {
-						refreshPreview()
+						refresh = refreshPending
 					} else {
 						// Discard the preview content so that it won't accidentally appear
 						// when preview window is re-enabled and previewDelay is triggered
@@ -8029,14 +8060,10 @@ func (t *Terminal) Loop() error {
 				if !t.hasPreviewWindow() {
 					updatePreviewWindow(previewForce)
 				}
+				refresh = noRefresh
 				enqueuePreview(a.a, true)
 			case actRefreshPreview:
-				refreshPreview()
-				// A later action can restore the query, so there may be
-				// no search to trigger the deferred refresh.
-				if previewListVersion == -1 {
-					req(reqList)
-				}
+				refresh = refreshPending
 			case actReplaceQuery:
 				current := t.currentItem()
 				if current != nil {
@@ -8983,7 +9010,7 @@ func (t *Terminal) Loop() error {
 				if t.previewOpts.command != a.a {
 					t.previewOpts.command = a.a
 					updatePreviewWindow(previewAuto)
-					refreshPreview()
+					refresh = refreshPending
 				}
 			case actChangePreviewWindow:
 				currentPreviewOpts := t.previewOpts
@@ -9030,7 +9057,7 @@ func (t *Terminal) Loop() error {
 					if !t.canPreview() {
 						t.cancelPreview()
 					} else if currentActive.hidden {
-						refreshPreview()
+						refresh = refreshPending
 					} else {
 						req(reqPreviewRefresh)
 					}
@@ -9079,6 +9106,10 @@ func (t *Terminal) Loop() error {
 		runPending := func() bool {
 			pending := t.wait.pending
 			t.wait.pending = nil
+			if t.wait.refresh {
+				refresh = refreshPending
+				t.wait.refresh = false
+			}
 			return len(pending) == 0 || doActions(pending)
 		}
 		// Execute pending actions if wait just unblocked. Capture the jump
@@ -9177,7 +9208,21 @@ func (t *Terminal) Loop() error {
 			changed = true
 		}
 
-		if queryChanged && t.canPreview() && len(t.previewOpts.command) > 0 && previewQuery != string(t.input) {
+		// A transform can restore the search that produced the current
+		// matches. Only now do we know if the early preview needs replacing.
+		// Check both the input and the results, since an in-flight search
+		// can finish while a synchronous command runs.
+		if refresh == refreshStarted && (previewQuery != string(t.input) ||
+			previewResultQuery != t.resultQuery || !previewResultsReady()) {
+			refresh = refreshPending
+		}
+		if refresh == refreshPending {
+			// After wait, pending actions run before reqList. Keep the
+			// request so a synchronous command can still flush it first.
+			if !refreshPreview() && t.wait.blocked && len(t.wait.pending) > 0 {
+				t.wait.refresh = true
+			}
+		} else if queryChanged && t.canPreview() && len(t.previewOpts.command) > 0 && previewQuery != string(t.input) {
 			_, _, _, forceUpdate := hasPreviewFlags(t.previewOpts.command)
 			if forceUpdate {
 				previewListVersion = -1

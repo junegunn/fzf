@@ -238,6 +238,111 @@ class TestPreview < TestInteractive
     assert_equal ['q= count=5', 'q=x count=5', 'q=x count=1'], File.readlines(tempname, chomp: true)
   end
 
+  def check_refresh_preview_before_search(action, key)
+    tmux.send_keys "seq 5 | #{FZF} --sync --disabled --preview 'echo q={q} count=$FZF_MATCH_COUNT | tee -a #{tempname}' " \
+                   "--bind 'change:refresh-preview+#{action}'", :Enter
+    tmux.until { |lines| assert lines.any_include?('q= count=5') }
+    tmux.send_keys key
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert lines.any_include?("q=#{key} count=1")
+    end
+    assert_equal ['q= count=5', "q=#{key} count=1"], File.readlines(tempname, chomp: true)
+  end
+
+  def test_refresh_preview_before_enabling_search
+    check_refresh_preview_before_search('enable-search', '1')
+  end
+
+  def test_refresh_preview_before_search_override
+    check_refresh_preview_before_search('search(1)', 'x')
+  end
+
+  def wait_for_preview_file
+    # Bound the wait so a missing preview cannot hang the test.
+    "for i in $(seq 50); do test -s #{tempname} && break; sleep .02; done"
+  end
+
+  def test_change_preview_before_transform
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview-window 0 " \
+                   "--bind 'space:change-preview(echo READY >> #{tempname})+transform-header:#{wait_for_preview_file}; cat #{tempname}'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('READY') }
+    assert_equal %w[READY], File.readlines(tempname, chomp: true)
+  end
+
+  def test_refresh_preview_before_transform_on_change
+    # The search cannot start until the transform returns. The preview must
+    # see the new query now and the new count once the search finishes.
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview-window 0 " \
+                   "--preview 'test -n {q} && echo q={q} count=$FZF_MATCH_COUNT >> #{tempname}' " \
+                   "--bind 'change:refresh-preview+transform-header:#{wait_for_preview_file}; cat #{tempname}'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys '1'
+    tmux.until do |lines|
+      assert lines.any_include?('q=1 count=5')
+      assert_equal 1, lines.match_count
+    end
+    wait { assert_equal ['q=1 count=5', 'q=1 count=1'], File.readlines(tempname, chomp: true) }
+  end
+
+  def test_refresh_preview_before_transform_search_with_same_results
+    # The transform needs the preview to start, then keeps the search at 1.
+    # A second invocation would interrupt the running preview.
+    tmux.send_keys "seq 5 | #{FZF} --sync --query 1 " \
+                   "--preview 'echo $FZF_QUERY >> #{tempname}; sleep .1; echo DONE-$FZF_QUERY' " \
+                   "--bind 'change:refresh-preview+transform-search:#{wait_for_preview_file}; echo TRANSFORM >> #{tempname}; echo 1'", :Enter
+    tmux.until { |lines| assert lines.any_include?('DONE-1 ') }
+    File.truncate(tempname, 0)
+    tmux.send_keys '2'
+    tmux.until do |lines|
+      assert lines.any_include?('DONE-12 ')
+      assert_equal 1, lines.match_count
+    end
+    assert_equal %w[12 TRANSFORM], File.readlines(tempname, chomp: true)
+  end
+
+  def test_refresh_preview_before_wait_and_execute
+    # Resume the refresh with the matching list before running the command.
+    FileUtils.touch(tempname)
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview-window 0 " \
+                   "--preview 'test -n {q} && echo count=$FZF_MATCH_COUNT >> #{tempname}' " \
+                   "--bind 'change:refresh-preview+wait+execute-silent(#{wait_for_preview_file}; echo EXEC >> #{tempname})'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys '1'
+    tmux.until { |lines| assert_equal 1, lines.match_count }
+    wait { assert_equal %w[count=1 EXEC], File.readlines(tempname, chomp: true) }
+  end
+
+  def test_refresh_preview_before_execute_and_search
+    # The command needs the current count, then enabling search changes it.
+    tmux.send_keys "seq 5 | #{FZF} --sync --disabled --query 1 " \
+                   "--preview 'echo count=$FZF_MATCH_COUNT | tee -a #{tempname}' " \
+                   "--bind 'space:refresh-preview+execute-silent(#{wait_for_preview_file}; echo EXEC >> #{tempname})+enable-search'", :Enter
+    tmux.until { |lines| assert lines.any_include?('count=5') }
+    File.truncate(tempname, 0)
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert lines.any_include?('count=1')
+    end
+    assert_equal %w[count=5 EXEC count=1], File.readlines(tempname, chomp: true)
+  end
+
+  def test_show_preview_before_enabling_search
+    # Neither the query nor the focused item changes when search resumes.
+    tmux.send_keys "seq 5 | #{FZF} --sync --disabled --query 1 --preview-window hidden " \
+                   "--preview 'echo count=$FZF_MATCH_COUNT | tee -a #{tempname}' --bind 'space:show-preview+enable-search'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert lines.any_include?('count=1')
+    end
+    assert_equal ['count=1'], File.readlines(tempname, chomp: true)
+  end
+
   def test_refresh_preview_after_query_and_layout_change
     # The header change requests a list redraw before the search finishes.
     tmux.send_keys "seq 5 | #{FZF} --preview 'echo count=$FZF_MATCH_COUNT | tee -a #{tempname}' " \
@@ -254,10 +359,14 @@ class TestPreview < TestInteractive
   def test_refresh_preview_after_restoring_query
     # Restoring the original query in the same binding skips the search.
     tmux.send_keys "seq 5 | #{FZF} --prompt BEFORE --preview 'echo q=[{q}] prompt=$FZF_PROMPT' " \
-                   "--bind 'space:change-query(1)+refresh-preview+clear-query+change-prompt(AFTER)'", :Enter
+                   "--bind 'space:change-query(1)+refresh-preview+clear-query+change-prompt(AFTER)," \
+                   "x:change-query(2)+refresh-preview+execute-silent(:)+clear-query+change-prompt(DONE)'", :Enter
     tmux.until { |lines| assert lines.any_include?('q=[] prompt=BEFORE') }
     tmux.send_keys :Space
     tmux.until { |lines| assert lines.any_include?('q=[] prompt=AFTER') }
+    # Even if a command started the preview early, it must not keep the temporary query.
+    tmux.send_keys :x
+    tmux.until { |lines| assert lines.any_include?('q=[] prompt=DONE') }
   end
 
   def test_preview_after_multi_changes_query
