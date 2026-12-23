@@ -1664,6 +1664,86 @@ class TestPreview < TestInteractive
     tmux.until(&check_layout)
   end
 
+  def test_one_off_preview_after_hiding_input
+    assert tmux.resize(width: 80, height: 10)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo {} >> #{tempname}; echo DEFAULT-{}' " \
+                   "--preview-window 'down,90%,<8(hidden)' " \
+                   "--bind 'space:hide-input+preview(echo ONCE-{}),t:toggle-input'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    # Hiding the input switches from the hidden alternative to the primary layout.
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('ONCE-1') }
+    tmux.send_keys :Up
+    tmux.until { |lines| assert lines.any_include?('DEFAULT-2') }
+    assert_equal %w[2], File.readlines(tempname, chomp: true)
+    tmux.send_keys :t
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :t
+    tmux.until { |lines| assert lines.any_include?('DEFAULT-2') }
+    wait { assert_equal %w[2 2], File.readlines(tempname, chomp: true) }
+  end
+
+  def test_one_off_preview_after_changing_query
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo DEFAULT-{}-{q} | tee -a #{tempname}' " \
+                   "--bind 'a:change-query(1)+preview(echo ONCE-{}-{q}),b:clear-query+refresh-preview," \
+                   "c:change-query(2)+preview(echo ONCE-{}-{q})'", :Enter
+    tmux.until { |lines| assert lines.any_include?('DEFAULT-1-') }
+    tmux.send_keys :a
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert lines.any_include?('ONCE-1-1')
+    end
+    tmux.send_keys :b
+    tmux.until do |lines|
+      assert_equal 5, lines.match_count
+      assert lines.any_include?('DEFAULT-1-')
+    end
+    # When the search moves focus, the new item needs its own preview.
+    tmux.send_keys :c
+    tmux.until { |lines| assert lines.any_include?('DEFAULT-2-2') }
+    assert_equal %w[DEFAULT-1- DEFAULT-1- DEFAULT-2-2], File.readlines(tempname, chomp: true)
+  end
+
+  def test_toggle_input_restores_list_with_inline_header
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --list-border --header HEAD --header-border inline " \
+                   "--preview 'seq 100' --preview-window down,90% --bind space:toggle-input", :Enter
+    check_layout = proc do |lines|
+      assert_includes lines[1], '> 1 '
+      assert_includes lines[3], ' HEAD '
+      assert_includes lines[5], '5/5'
+      assert_includes lines[-2], ' 15 '
+    end
+    tmux.until(&check_layout)
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[-2], ' 17 ' }
+    tmux.send_keys :Space
+    tmux.until(&check_layout)
+  end
+
+  def test_preview_bottom_after_inline_section_change
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --list-border --footer-border inline --header-border inline " \
+                   "--preview 'seq 100' --preview-window down,90% " \
+                   "--bind 'f:change-footer(FOOT)+preview-bottom,h:change-header(HEAD)+preview-bottom,r:hide-header+preview-bottom'", :Enter
+    tmux.until { |lines| assert_includes lines[-2], ' 17 ' }
+    tmux.send_keys :f
+    tmux.until do |lines|
+      assert_includes lines[1], ' FOOT '
+      assert_includes lines[-2], ' 100 '
+    end
+    tmux.send_keys :h
+    tmux.until do |lines|
+      assert lines.any_include?(' HEAD ')
+      assert_includes lines[-2], ' 100 '
+    end
+    tmux.send_keys :r
+    tmux.until do |lines|
+      refute lines.any_include?(' HEAD ')
+      assert_includes lines[-2], ' 100 '
+    end
+  end
+
   def test_toggle_alternative_preview_window
     tmux.send_keys "seq 10 | #{FZF} --bind space:toggle-preview --preview-window '<100000(hidden,up,border-none)' --preview 'echo /{}/{}/'", :Enter
     tmux.until { |lines| assert_equal 10, lines.match_count }

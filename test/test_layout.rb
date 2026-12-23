@@ -577,6 +577,47 @@ class TestLayout < TestInteractive
     tmux.until { assert_block(block, it) }
   end
 
+  def test_show_input_repositions_outer_border
+    assert tmux.resize(width: 80, height: 10)
+    tmux.send_keys "seq 5 | #{FZF} --border rounded --margin=3,0 --input-border=line --no-input --bind space:toggle-input", :Enter
+    check_hidden = proc do |lines|
+      assert lines[3]&.start_with?('╭─')
+      assert_includes lines[5], '> 1 '
+      assert lines[6]&.start_with?('╰─')
+      assert_equal 7, lines.length
+    end
+    tmux.until(&check_hidden)
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert lines[2]&.start_with?('╭─')
+      assert lines[3]&.start_with?('│ > 1 ')
+      assert lines[6]&.start_with?('│ > ')
+      assert lines[7]&.start_with?('╰─')
+    end
+    tmux.send_keys :Space
+    tmux.until(&check_hidden)
+  end
+
+  def test_show_input_clears_list_border_beside_prompt
+    tmux.send_keys "seq 5 | #{FZF} --list-border rounded --input-border=line --no-input --bind space:toggle-input", :Enter
+    tmux.until { |lines| assert lines.last&.start_with?('╰─') }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal '  >', lines.last
+      assert lines[-2].start_with?('    5/5')
+      assert lines[-3].start_with?('──')
+    end
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[-2], '> 1 ' }
+  end
+
+  def test_show_input_clears_right_edge_of_list_border
+    tmux.send_keys "seq 5 | #{FZF} --list-border rounded --input-border=left --no-input --bind space:show-input", :Enter
+    tmux.until { |lines| assert lines.last&.end_with?('─╯') }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_equal '│ >', lines.last }
+  end
+
   def test_input_border_and_label
     tmux.send_keys %(seq 100 | #{FZF} --border rounded --input-border bold --input-label input --input-label-pos 2 --header-lines 3 --query 1 --padding 1,2), :Enter
     block = <<~BLOCK

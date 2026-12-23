@@ -387,7 +387,6 @@ type Terminal struct {
 	headerVisible        bool
 	headerFirst          bool
 	headerLines          int
-	reservedHeaderLines  int
 	header               []Item
 	header0              []string
 	footer               []string
@@ -544,7 +543,6 @@ const (
 	reqResize util.EventType = iota
 	reqReinit
 	reqFullRedraw
-	reqRedraw
 
 	reqJump
 	reqPrompt
@@ -2657,6 +2655,15 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	screenWidth, screenHeight, marginInt, paddingInt := t.adjustMarginAndPadding()
 	width := screenWidth - marginInt[1] - marginInt[3]
 	height := screenHeight - marginInt[0] - marginInt[2]
+	areaWidth := width - paddingInt[1] - paddingInt[3]
+	areaHeight := height - paddingInt[0] - paddingInt[2]
+	noBorder := tui.MakeBorderStyle(tui.BorderNone, t.unicode)
+	if !redrawBorder && t.window != nil && (areaWidth != t.areaColumns || areaHeight != t.areaLines) {
+		// Changing the input or preview can change the effective margins and
+		// padding. Erase the old frame, including rows now outside the border.
+		t.tui.NewWindow(0, 0, screenWidth, screenHeight, tui.WindowBase, noBorder, false).Erase()
+		redrawBorder = true
+	}
 
 	t.prevLines = make([]itemLine, max(1, screenHeight))
 	t.lastListHeight = -1
@@ -2731,8 +2738,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	for idx, val := range paddingInt {
 		marginInt[idx] += val
 	}
-	width -= paddingInt[1] + paddingInt[3]
-	height -= paddingInt[0] + paddingInt[2]
+	width, height = areaWidth, areaHeight
 
 	// Adjust position and size of the list window if input border is set
 	inputBorderHeight := 0
@@ -2842,12 +2848,12 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 
 	// Leave room for the list border, any header drawn directly in the
 	// list window, and one item. Separate header windows are sized below.
-	t.reservedHeaderLines = 0
 	if hasInline {
+		reservedHeaderLines := 0
 		if !hasHeaderWindow && !hasHeaderLinesWindow {
-			t.reservedHeaderLines = t.visibleHeaderLines()
+			reservedHeaderLines = t.visibleHeaderLines()
 		}
-		availableLines -= borderLines(t.listBorderShape) + t.reservedHeaderLines + 1
+		availableLines -= borderLines(t.listBorderShape) + reservedHeaderLines + 1
 	}
 
 	// Slices are ordered outer-to-inner: index 0 touches wborder's edge.
@@ -2984,7 +2990,6 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 		(!t.headerVisible || !t.headerBorderShape.HasRight() || t.visibleHeaderLines() == 0)
 
 	// Set up preview window
-	noBorder := tui.MakeBorderStyle(tui.BorderNone, t.unicode)
 	cleanLeft := []int{}
 	// previewNextSize is pheight when the preview is placed adjacent to
 	// the input (position == "next"); inputBorderTop() reads it through the
@@ -3281,6 +3286,16 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 		// Make sure that the width does not exceed the list width
 		width = min(t.window.Width()+t.headerIndentImpl(0, shape), width)
 		height := b.Height() - borderLines(shape)
+		// Alignment with the list can leave columns outside the content
+		// window. Clear any old list or preview text in those columns.
+		if height > 0 {
+			if shift > 0 {
+				t.tui.NewWindow(top, b.Left(), shift, height, windowType, noBorder, false).Erase()
+			}
+			if gap := b.Left() + b.Width() - (left + width); gap > 0 && !shape.HasRight() {
+				t.tui.NewWindow(top, left+width, gap, height, windowType, noBorder, false).Erase()
+			}
+		}
 		return t.tui.NewWindow(top, left, width, height, windowType, noBorder, true)
 	}
 
@@ -3301,12 +3316,6 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 			w.Left(),
 			w.Width(),
 			inputBorderHeight, tui.WindowInput, tui.MakeBorderStyle(t.inputBorderShape, t.unicode), true)
-		if shift > 0 && !t.inputBorderShape.Visible() {
-			// Small box on the left to erase the residue
-			// e.g.
-			//  fzf --list-border --header-border --bind 'space:change-header(hello),enter:change-header()'
-			t.tui.NewWindow(btop, w.Left(), shift, inputBorderHeight, tui.WindowInput, noBorder, false).Erase()
-		}
 		t.inputWindow = createInnerWindow(t.inputBorder, t.inputBorderShape, tui.WindowInput, shift)
 	}
 
@@ -3814,58 +3823,6 @@ func (t *Terminal) printInfoImpl() {
 		t.window.CPrint(tui.ColSeparator, " ")
 		printSeparator(fillLength, false)
 	}
-}
-
-func (t *Terminal) resizeIfNeeded() bool {
-	// Check if input border is used and input has changed
-	if t.inputBorderShape.Visible() && t.inputWindow == nil && !t.inputless || t.inputWindow != nil && t.inputless {
-		t.printAll()
-		return true
-	}
-
-	// Inline sections are budget-capped inside wborder, so window.Height() may be
-	// smaller than the requested content length. Treat "capped" (height < want) as
-	// a no-op to avoid triggering a full redraw on every info/header/footer event
-	// when the user has requested more content than fits.
-	mismatch := func(shape tui.BorderShape, height, want int) bool {
-		if shape == tui.BorderInline && height < want {
-			return false
-		}
-		return height != want
-	}
-
-	// An embedded header shares space with an inline footer. It has no
-	// header window whose height we can check below.
-	if t.footerBorderShape == tui.BorderInline && len(t.footer) > 0 && t.visibleHeaderLinesInList() != t.reservedHeaderLines {
-		t.printAll()
-		return true
-	}
-
-	// Check footer window
-	if len(t.footer) > 0 && (t.footerWindow == nil || mismatch(t.footerBorderShape, t.footerWindow.Height(), len(t.footer))) ||
-		len(t.footer) == 0 && t.footerWindow != nil {
-		t.printAll()
-		return true
-	}
-
-	// Check if the header borders are used and header has changed
-	allHeaderLines := t.visibleHeaderLines()
-	primaryHeaderLines := allHeaderLines
-	needHeaderWindow := t.hasHeaderWindow()
-	needHeaderLinesWindow := t.hasHeaderLinesWindow()
-	if needHeaderLinesWindow {
-		primaryHeaderLines -= t.headerLines
-	}
-	if (needHeaderWindow && t.headerWindow == nil) ||
-		(!needHeaderWindow && t.headerWindow != nil) ||
-		(needHeaderWindow && t.headerWindow != nil && mismatch(t.headerBorderShape, t.headerWindow.Height(), primaryHeaderLines)) ||
-		(needHeaderLinesWindow && t.headerLinesWindow == nil) ||
-		(!needHeaderLinesWindow && t.headerLinesWindow != nil) ||
-		(needHeaderLinesWindow && t.headerLinesWindow != nil && mismatch(t.headerLinesShape, t.headerLinesWindow.Height(), t.headerLines)) {
-		t.printAll()
-		return true
-	}
-	return false
 }
 
 func (t *Terminal) printHeader() {
@@ -6393,13 +6350,11 @@ func (t *Terminal) isItemMatch(item *Item) bool {
 }
 
 func (t *Terminal) filterSelected() {
-	filtered := make(map[int32]selectedItem)
-	for k, v := range t.selected {
-		if t.isItemMatch(v.item) {
-			filtered[k] = v
+	for _, sel := range t.selected {
+		if !t.isItemMatch(sel.item) {
+			t.deselectItem(sel.item)
 		}
 	}
-	t.selected = filtered
 }
 
 func (t *Terminal) buildPlusList(template string, forcePlus bool) (bool, [3][]*Item) {
@@ -7095,17 +7050,23 @@ func (t *Terminal) Loop() error {
 		}()
 	}
 
+	// An explicit preview can satisfy a pending automatic refresh for the
+	// same item, list and query. Both loops access these under t.mutex.
+	previewIndex := minItem.Index()
+	var previewListVersion int64 = -1
+	var previewQuery string
 	refreshPreview := func(command string) {
 		if len(command) > 0 && t.canPreview() {
+			previewIndex = t.currentIndex()
+			previewListVersion = t.version
+			previewQuery = string(t.input)
 			_, list := t.buildPlusList(command, false)
 			t.cancelPreview()
-			t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, list, t.environForPreview(), string(t.input), t.lastAction, t.promptString})
+			t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, list, t.environForPreview(), previewQuery, t.lastAction, t.promptString})
 		}
 	}
 
 	go func() { // Render loop
-		var focusedIndex = minItem.Index()
-		var version int64 = -1
 		running := true
 		code := ExitError
 		exit := func(getCode func() int) {
@@ -7186,16 +7147,13 @@ func (t *Terminal) Loop() error {
 							t.track = trackDisabled
 							info = true
 						}
-						focusChanged := focusedIndex != currentIndex
 						if (t.hasFocusActions || t.infoCommand != "") && t.updateFocus() {
 							t.eventChan <- tui.Focus.AsEvent()
 							if t.infoCommand != "" {
 								info = true
 							}
 						}
-						if focusChanged || version != t.version {
-							version = t.version
-							focusedIndex = currentIndex
+						if previewIndex != currentIndex || previewListVersion != t.version {
 							refreshPreview(t.previewOpts.command)
 						}
 					case reqJump:
@@ -7241,7 +7199,7 @@ func (t *Terminal) Loop() error {
 						t.printLabel(t.border, t.borderLabel, t.borderLabelOpts, t.borderLabelLen, t.borderShape, true)
 					case reqRedrawPreviewLabel:
 						t.printLabel(t.pborder, t.previewLabel, t.previewLabelOpts, t.previewLabelLen, t.activePreviewOpts.Border(t.layout), true)
-					case reqReinit, reqResize, reqFullRedraw, reqRedraw:
+					case reqReinit, reqResize, reqFullRedraw:
 						if req == reqReinit {
 							t.tui.Resume(t.fullscreen, true)
 						}
@@ -7249,17 +7207,13 @@ func (t *Terminal) Loop() error {
 							t.termSize = t.tui.Size()
 						}
 						wasActive := t.canPreview()
-						if req == reqRedraw {
-							t.printAll()
-						} else {
-							t.fullRedraw()
-						}
+						t.fullRedraw()
 						// A zero-sized preview runs in the background. Start it
 						// when leaving a hidden layout, even without a window.
 						if !wasActive && t.canPreview() {
 							if t.listHeld() {
 								// Refresh on the next reqList even if focus hasn't changed.
-								version = -1
+								previewListVersion = -1
 							} else {
 								refreshPreview(t.previewOpts.command)
 							}
@@ -7336,16 +7290,14 @@ func (t *Terminal) Loop() error {
 						return
 					}
 				}
-				if (info || header || footer) && !t.resizeIfNeeded() {
-					if info {
-						t.printInfo()
-					}
-					if header {
-						t.printHeader()
-					}
-					if footer {
-						t.printFooter()
-					}
+				if info {
+					t.printInfo()
+				}
+				if header {
+					t.printHeader()
+				}
+				if footer {
+					t.printFooter()
 				}
 				// Hide the cursor while the debounced waiting feedback is shown
 				if !t.inputless && !t.trackBlocked && t.waitFeedback() {
@@ -7533,6 +7485,17 @@ func (t *Terminal) Loop() error {
 		updatePreviewWindow := func(mode previewMode) {
 			t.resizeWindows(mode, false)
 			req(reqPrompt, reqList, reqInfo, reqHeader, reqFooter)
+		}
+		// Apply section size changes before the next action reads the window
+		// dimensions. Drawing can wait until the whole binding has run.
+		updateLayout := func() {
+			wasActive := t.canPreview()
+			updatePreviewWindow(t.previewMode)
+			if !wasActive && t.canPreview() {
+				// Start the preview on the next unblocked reqList.
+				previewListVersion = -1
+			}
+			req(reqPreviewRefresh)
 		}
 		toggle := func() bool {
 			current := t.currentItem()
@@ -7791,12 +7754,7 @@ func (t *Terminal) Loop() error {
 					t.activePreviewOpts.Toggle()
 					updatePreviewWindow(previewAuto)
 					if t.canPreview() {
-						valid, list := t.buildPlusList(t.previewOpts.command, false)
-						if valid {
-							t.cancelPreview()
-							t.previewBox.Set(reqPreviewEnqueue,
-								previewRequest{t.previewOpts.command, list, t.environForPreview(), string(t.input), t.lastAction, t.promptString})
-						}
+						refreshPreview(t.previewOpts.command)
 					} else {
 						// Discard the preview content so that it won't accidentally appear
 						// when preview window is re-enabled and previewDelay is triggered
@@ -7889,12 +7847,7 @@ func (t *Terminal) Loop() error {
 						}
 						// Tell UpdateList to reposition cursor to the current item
 						t.targetIndex = t.currentIndex()
-						// resizeIfNeeded tolerates capped inline sections. Recompute
-						// their size when the requested number of lines changes.
-						if t.headerBorderShape == tui.BorderInline || t.headerLinesShape == tui.BorderInline {
-							req(reqRedraw)
-						}
-						req(reqList, reqPrompt, reqInfo, reqHeader)
+						updateLayout()
 					}
 				})
 			case actChangeMulti:
@@ -7984,27 +7937,18 @@ func (t *Terminal) Loop() error {
 			case actChangeHeader, actTransformHeader, actBgTransformHeader:
 				capture(false, func(header string) {
 					if t.changeHeader(header) {
-						// resizeIfNeeded() tolerates a shorter-than-wanted inline
-						// window, so a length change can leave the inline slot
-						// stale. Force a redraw to re-run the layout. Non-inline
-						// shapes are handled by resizeIfNeeded.
-						if t.headerBorderShape == tui.BorderInline {
-							req(reqRedraw)
-						} else {
-							req(reqList, reqPrompt, reqInfo)
-						}
+						updateLayout()
+					} else {
+						req(reqHeader)
 					}
-					req(reqHeader)
 				})
 			case actChangeFooter, actTransformFooter, actBgTransformFooter:
 				capture(false, func(footer string) {
-					if t.changeFooter(footer) && t.footerBorderShape == tui.BorderInline {
-						// resizeIfNeeded() tolerates a shorter-than-wanted inline
-						// window, so a length change can leave the inline slot
-						// stale. Force a redraw to re-run the layout.
-						req(reqRedraw)
+					if t.changeFooter(footer) {
+						updateLayout()
+					} else {
+						req(reqFooter)
 					}
-					req(reqFooter)
 				})
 			case actChangeHeaderLabel, actTransformHeaderLabel, actBgTransformHeaderLabel:
 				capture(true, func(label string) {
@@ -8551,15 +8495,12 @@ func (t *Terminal) Loop() error {
 					t.track = trackCurrent(t.currentIndex())
 				}
 				req(reqPrompt, reqInfo)
-			case actShowHeader:
-				t.headerVisible = true
-				req(reqList, reqInfo, reqPrompt, reqHeader)
-			case actHideHeader:
-				t.headerVisible = false
-				req(reqList, reqInfo, reqPrompt, reqHeader)
-			case actToggleHeader:
-				t.headerVisible = !t.headerVisible
-				req(reqList, reqInfo, reqPrompt, reqHeader)
+			case actShowHeader, actHideHeader, actToggleHeader:
+				visible := a.t == actShowHeader || a.t == actToggleHeader && !t.headerVisible
+				if visible != t.headerVisible {
+					t.headerVisible = visible
+					updateLayout()
+				}
 			case actToggleWrap, actToggleWrapWord:
 				if a.t == actToggleWrapWord {
 					t.wrapWord = !t.wrapWord
@@ -8596,13 +8537,12 @@ func (t *Terminal) Loop() error {
 					}
 					t.inputless = true
 				}
-				t.forceRerenderList()
 				if t.inputless {
 					t.tui.HideCursor()
 				} else {
 					t.tui.ShowCursor()
 				}
-				req(reqList, reqInfo, reqPrompt, reqHeader)
+				updateLayout()
 			case actTrackCurrent:
 				// Global tracking has higher priority
 				if !t.track.Global() {
@@ -9219,10 +9159,10 @@ func (t *Terminal) Loop() error {
 			req(reqList)
 		}
 
-		if queryChanged && t.canPreview() && len(t.previewOpts.command) > 0 {
+		if queryChanged && t.canPreview() && len(t.previewOpts.command) > 0 && previewQuery != string(t.input) {
 			_, _, _, forceUpdate := hasPreviewFlags(t.previewOpts.command)
 			if forceUpdate {
-				t.version++
+				previewListVersion = -1
 			}
 		}
 

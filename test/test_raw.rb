@@ -103,6 +103,19 @@ class TestRaw < TestInteractive
     end
   end
 
+  def test_disable_raw_refreshes_preview_after_deselection
+    # The transform starts with item 1 selected and item 2 focused.
+    # Disabling raw mode drops the selection without changing focus.
+    tmux.send_keys "seq 2 | #{FZF} --sync --raw -m --query 2 --preview 'echo count=$FZF_SELECT_COUNT items={+}' " \
+                   "--bind 'space:toggle-up+refresh-preview+transform:echo disable-raw'", :Enter
+    tmux.until { assert it.any_include?('count=0 items=1') }
+    tmux.send_keys :Space
+    tmux.until do
+      assert_equal 0, it.select_count
+      assert it.any_include?('count=0 items=2')
+    end
+  end
+
   def test_raw_best
     tmux.send_keys %(seq 1000 | #{FZF} --raw --bind space:best), :Enter
     tmux.send_keys 999
