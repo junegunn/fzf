@@ -356,7 +356,6 @@ type Terminal struct {
 	input                []rune
 	inputOverride        *[]rune
 	resultQuery          string
-	pasting              *[]rune
 	multi                int
 	multiLine            bool
 	sort                 bool
@@ -3466,15 +3465,6 @@ func (t *Terminal) move(y int, x int, clear bool) {
 	} else {
 		t.window.Move(y, x)
 	}
-}
-
-func (t *Terminal) truncateQuery() {
-	// We're limiting the length of the query not to make fzf unresponsive when
-	// the user accidentally pastes a huge chunk of text. Therefore, we're not
-	// interested in the exact display width of the query. We just limit the
-	// number of runes.
-	t.input = t.input[:min(len(t.input), maxPatternLength)]
-	t.cx = util.Constrain(t.cx, 0, len(t.input))
 }
 
 func (t *Terminal) updatePromptOffset() ([]rune, []rune) {
@@ -7326,12 +7316,45 @@ func (t *Terminal) Loop() error {
 	// loop-end reload/event dispatch reads.
 	events := []util.EventType{}
 	changed := false
+	// Disabling search can cancel a request to resume it, but must not
+	// discard a query edit or another change that wait is counting on.
+	resumeSearch := false
+	// Edits can mutate t.input in place. Search overrides are only
+	// replaced or cleared, so retaining the pointer is sufficient.
+	type querySnapshot struct {
+		input    string
+		override *[]rune
+	}
+	snapshotQuery := func(input []rune) querySnapshot {
+		return querySnapshot{string(input), t.inputOverride}
+	}
+	var previousQuery querySnapshot
+	var pasteStart *querySnapshot
+	var acceptedInput string
+	// Limit pasted text by rune count to keep fzf responsive. Preserve
+	// an unchanged --no-input query, but limit edits made before hide-input.
+	limitedInput := func() []rune {
+		if t.inputless && acceptedInput == previousQuery.input {
+			return t.input
+		}
+		return t.input[:min(len(t.input), maxPatternLength)]
+	}
 	var newNth *[]Range
 	var newWithNth *withNthSpec
 	var newHeaderLines *int
 	var newCommand *commandSpec
 	var reloadSync bool
 	var denylist []int32
+	searchPending := func() bool {
+		if changed || resumeSearch || newCommand != nil || t.wait.searching {
+			return true
+		}
+		// Include edits by the outer binding without truncating the input
+		// mid-binding. During a paste, earlier keys alone must not block
+		// the remaining input.
+		current := snapshotQuery(limitedInput())
+		return current != previousQuery && (pasteStart == nil || current != *pasteStart)
+	}
 	// True while running bg-transform callbacks. Declared outside the loop
 	// because callbacks invoke the doActions closure of the iteration that
 	// scheduled them, not the one executing actAsync.
@@ -7356,6 +7379,7 @@ func (t *Terminal) Loop() error {
 	for loopIndex := int64(0); looping; loopIndex++ {
 		events = []util.EventType{}
 		changed = false
+		resumeSearch = false
 		newNth = nil
 		newWithNth = nil
 		newHeaderLines = nil
@@ -7363,7 +7387,6 @@ func (t *Terminal) Loop() error {
 		reloadSync = false
 		denylist = nil
 		beof := false
-		queryChanged := false
 
 		// Special handling of --sync. Activate the interface on the second tick.
 		if loopIndex == 1 && t.deferActivation() {
@@ -7446,7 +7469,8 @@ func (t *Terminal) Loop() error {
 			}
 		}
 		triggering := map[tui.Event]struct{}{}
-		previousInput := t.input
+		previousQuery = snapshotQuery(t.input)
+		acceptedInput = previousQuery.input
 		previousCx := t.cx
 		previousVersion := t.version
 		if event.Type < tui.Invalid {
@@ -7538,12 +7562,25 @@ func (t *Terminal) Loop() error {
 			return t.keymap[eventType.AsEvent()]
 		}
 
+		// Apply each edit before the next action or background callback.
+		// A surrounding trigger or transform must preserve edits already
+		// accepted by nested actions, even if they later hid the input.
+		applyInput := func() {
+			input := string(t.input)
+			if t.inputless {
+				if input != acceptedInput {
+					t.input = []rune(acceptedInput)
+				}
+				t.cx = len(t.input)
+				beof = false
+			} else if input != acceptedInput {
+				acceptedInput = input
+				t.inputOverride = nil
+			}
+		}
+
 		var doAction func(*action) bool
 		doActions := func(actions []*action) bool {
-			// Snapshot to detect query edits in this batch that trigger a
-			// search at loop end without setting 'changed'. String copy:
-			// edits mutate t.input in place.
-			queryBefore := string(t.input)
 			for iter := 0; iter <= maxFocusEvents; iter++ {
 				currentIndex := t.currentIndex()
 				for i, action := range actions {
@@ -7557,8 +7594,7 @@ func (t *Terminal) Loop() error {
 							}
 							return true
 						}
-						// Block if search is in progress or will be triggered
-						if changed || newCommand != nil || t.wait.searching || queryBefore != string(t.input) {
+						if searchPending() {
 							t.blockWait(actions[i+1:])
 							return true
 						}
@@ -7598,14 +7634,6 @@ func (t *Terminal) Loop() error {
 			return true
 		}
 		doAction = func(a *action) bool {
-			// Keep track of the current query before the action is executed,
-			// so we can restore it when the input section is hidden (--no-input).
-			// * By doing this, we don't have to add a conditional branch to each
-			//   query modifying action.
-			// * We restore the query after each action instead of after a set of
-			//   actions to allow changing the query even when the input is hidden
-			//     e.g. fzf --no-input --bind 'space:show-input+change-query(foo)+hide-input'
-			currentInput := t.input
 			capture := func(firstLineOnly bool, callback func(string)) {
 				if a.t >= actBgTransform {
 					// bg-transform-*
@@ -7625,7 +7653,7 @@ func (t *Terminal) Loop() error {
 			// Actions that run even while wait/track-blocked: bg-transform
 			// callbacks and their parsed actions (results of processes
 			// started before the block), tcell's resize redraw, and bracketed
-			// paste bookkeeping (a lost paste-end would leave t.pasting set).
+			// paste bookkeeping (a lost paste-end would suppress later searches).
 			passthrough := inBgCallback || a.t == actAsync ||
 				event.Type == tui.Resize && a.t == actClearScreen ||
 				a.t == actBracketedPasteBegin || a.t == actBracketedPasteEnd
@@ -7656,6 +7684,7 @@ func (t *Terminal) Loop() error {
 				for _, callback := range callbacks {
 					if t.bgVersion == callback.version {
 						callback.callback()
+						applyInput()
 					}
 				}
 				inBgCallback = false
@@ -7708,14 +7737,12 @@ func (t *Terminal) Loop() error {
 				t.mutex.Unlock()
 				return false
 			case actBracketedPasteBegin:
-				// Clone: []rune(t.input) would alias t.input, and in-place
-				// query edits during the paste would corrupt the snapshot
-				current := slices.Clone(t.input)
-				t.pasting = &current
+				current := snapshotQuery(t.input)
+				pasteStart = &current
 			case actBracketedPasteEnd:
-				if t.pasting != nil {
-					queryChanged = string(t.input) != string(*t.pasting)
-					t.pasting = nil
+				if pasteStart != nil {
+					previousQuery = *pasteStart
+					pasteStart = nil
 				}
 			case actTogglePreview, actShowPreview, actHidePreview:
 				var act bool
@@ -8456,10 +8483,6 @@ func (t *Terminal) Loop() error {
 					t.input = trimQuery(t.history.next())
 					t.cx = len(t.input)
 				}
-			case actToggleSearch:
-				t.paused = !t.paused
-				changed = !t.paused
-				req(reqPrompt)
 			case actToggleTrack:
 				switch t.track {
 				case trackEnabled:
@@ -8544,12 +8567,13 @@ func (t *Terminal) Loop() error {
 					t.inputOverride = &override
 					changed = true
 				})
-			case actEnableSearch:
-				t.paused = false
-				changed = true
-				req(reqPrompt)
-			case actDisableSearch:
-				t.paused = true
+			case actToggleSearch, actEnableSearch, actDisableSearch:
+				if a.t == actToggleSearch {
+					t.paused = !t.paused
+				} else {
+					t.paused = a.t == actDisableSearch
+				}
+				resumeSearch = !t.paused
 				req(reqPrompt)
 			case actTrigger:
 				if _, chords, err := parseKeyChords(a.a, ""); err == nil {
@@ -9048,27 +9072,48 @@ func (t *Terminal) Loop() error {
 				t.lastAction = a.t
 			}
 
-			if t.inputless {
-				// Always just discard the change
-				t.input = currentInput
-				t.cx = len(t.input)
-				beof = false
-			} else if string(t.input) != string(currentInput) {
-				t.inputOverride = nil
-			}
+			applyInput()
 			return true
 		}
 
+		runPending := func() bool {
+			pending := t.wait.pending
+			t.wait.pending = nil
+			return len(pending) == 0 || doActions(pending)
+		}
 		// Execute pending actions if wait just unblocked. Capture the jump
 		// state first so that a pending 'jump' action isn't cancelled right
 		// away by the wake-up event below.
 		jumpingBefore := t.jumping
-		if len(t.wait.pending) > 0 && !t.wait.blocked {
-			pending := t.wait.pending
-			t.wait.pending = nil
-			if !doActions(pending) {
-				continue
+		if !t.wait.blocked && !runPending() {
+			continue
+		}
+
+		// Apply the limit at the end of a binding, including change itself.
+		finalizeInput := func() {
+			t.input = limitedInput()
+			t.cx = util.Constrain(t.cx, 0, len(t.input))
+			acceptedInput = string(t.input)
+		}
+		// Keep change before backward-eof and multi, but also catch edits
+		// made by those bindings or a jump. Fire change at most once.
+		queryChanged := false
+		checkQuery := func() bool {
+			finalizeInput()
+			if pasteStart == nil && !queryChanged && previousQuery.input != acceptedInput {
+				queryChanged, changed = true, true
+				if onChanges := actionsFor(tui.Change); len(onChanges) > 0 {
+					if !doActions(onChanges) {
+						return false
+					}
+					finalizeInput()
+				}
 			}
+			return true
+		}
+		doEvent := func(event tui.EventType) bool {
+			actions := actionsFor(event)
+			return len(actions) == 0 || doActions(actions) && checkQuery()
 		}
 
 		if jumpingBefore == jumpDisabled || len(actions) > 0 {
@@ -9088,18 +9133,24 @@ func (t *Terminal) Loop() error {
 			} else if !doActions(actions) {
 				continue
 			}
-			if !t.inputless {
-				t.truncateQuery()
+			// A later callback can undo the edit that armed wait. If no
+			// search will wake us, resume now. A paste defers this decision
+			// until its end, when previousQuery is the pre-paste query.
+			if t.wait.blocked && pasteStart == nil && !searchPending() {
+				t.unblockWait()
+				req(reqPrompt, reqInfo)
+				resumeList()
+				if !runPending() {
+					continue
+				}
 			}
-			queryChanged = queryChanged || t.pasting == nil && string(previousInput) != string(t.input)
-			changed = changed || queryChanged
-			if onChanges, prs := t.keymap[tui.Change.AsEvent()]; queryChanged && prs && !doActions(onChanges) {
+			if !checkQuery() {
 				continue
 			}
-			if onEOFs, prs := t.keymap[tui.BackwardEOF.AsEvent()]; beof && prs && !doActions(onEOFs) {
+			if beof && !doEvent(tui.BackwardEOF) {
 				continue
 			}
-			if onMultis, prs := t.keymap[tui.Multi.AsEvent()]; t.version != previousVersion && prs && !doActions(onMultis) {
+			if t.version != previousVersion && !doEvent(tui.Multi) {
 				continue
 			}
 		} else {
@@ -9114,10 +9165,16 @@ func (t *Terminal) Loop() error {
 				}
 			}
 			t.jumping = jumpDisabled
-			if acts, prs := t.keymap[jumpEvent.AsEvent()]; prs && !doActions(acts) {
+			if !doEvent(jumpEvent) {
 				continue
 			}
 			req(reqList)
+		}
+
+		// An edit can clear a search override even if a later action
+		// restores the original query. Search again without firing change.
+		if pasteStart == nil && previousQuery.override != t.inputOverride {
+			changed = true
 		}
 
 		if queryChanged && t.canPreview() && len(t.previewOpts.command) > 0 && previewQuery != string(t.input) {
@@ -9131,6 +9188,7 @@ func (t *Terminal) Loop() error {
 			req(reqPrompt)
 		}
 
+		changed = changed || resumeSearch
 		reload := changed || newCommand != nil
 		if reload {
 			t.wait.searching = true

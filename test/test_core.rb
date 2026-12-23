@@ -1175,6 +1175,79 @@ class TestCore < TestInteractive
     tmux.until { |lines| assert_equal 10, lines.match_count }
   end
 
+  def test_query_change_from_event_bindings
+    tmux.send_keys "seq 5 | #{FZF} --jump-labels abc " \
+                   "--bind 'backward-eof:change-query(2),space:jump,jump:change-query(3),change:transform-header:echo query={q}'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :BSpace
+    tmux.until do |lines|
+      assert lines.any_include?('query=2')
+      assert_equal '> 2', lines[-4]
+    end
+    tmux.send_keys :Space, 'a'
+    tmux.until do |lines|
+      assert lines.any_include?('query=3')
+      assert_equal '> 3', lines[-4]
+    end
+  end
+
+  def test_wait_action_in_place_query_edit
+    # Both actions can reuse the same backing array.
+    tmux.send_keys "seq 5 | #{FZF} --query 1 --bind 'space:backward-delete-char+put(2)+wait+preview(echo item={})'", :Enter
+    tmux.until { |lines| assert_equal 1, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('item=2') }
+  end
+
+  def test_wait_action_after_clearing_search_override
+    # Restoring the original query also removes the search override.
+    tmux.send_keys "seq 5 | #{FZF} --bind 'a:search(1),b:change-query(x)+clear-query+wait+last'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys 'a'
+    tmux.until { |lines| assert_equal 1, lines.match_count }
+    tmux.send_keys 'b'
+    tmux.until { |lines| assert_equal '> 5', lines[-7] }
+  end
+
+  def test_wait_action_toggle_search_on_change
+    tmux.send_keys "seq 15 | #{FZF} --sync --bind 'change:toggle-search+wait+change-prompt(READY)'", :Enter
+    tmux.until { |lines| assert_equal 15, lines.match_count }
+    tmux.send_keys '1'
+    tmux.until do |lines|
+      assert_equal 'READY1', lines.last
+      assert_equal 15, lines.match_count
+    end
+    tmux.send_keys '2'
+    tmux.until do |lines|
+      assert_equal 'READY12', lines.last
+      assert_equal 1, lines.match_count
+    end
+  end
+
+  def test_wait_action_toggle_search_on_multi
+    tmux.send_keys "seq 5 | #{FZF} --sync -m --bind 'space:change-query(1)+toggle,multi:toggle-search+wait+change-prompt(READY)'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal 'READY1', lines.last
+      assert_equal [5, 5, 1], lines.counts
+    end
+    tmux.send_keys '2'
+    tmux.until { |lines| assert_equal 'READY12', lines.last }
+  end
+
+  def test_wait_action_toggle_search_twice
+    tmux.send_keys "seq 5 | #{FZF} --sync --disabled --query 1 " \
+                   "--bind 'space:toggle-search+toggle-search+wait+change-prompt(READY),a:toggle-search," \
+                   "result:transform-header(echo count=$FZF_MATCH_COUNT | tee -a #{tempname})'", :Enter
+    tmux.until { |lines| assert lines.any_include?('count=5') }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_equal 'READY1', lines.last }
+    tmux.send_keys 'a'
+    tmux.until { |lines| assert lines.any_include?('count=1') }
+    assert_equal %w[count=5 count=1], File.readlines(tempname, chomp: true)
+  end
+
   def test_wait_action
     tmux.send_keys %((seq 100; sleep 15) | #{FZF} --bind 'start:search(1)+wait+best'), :Enter
     tmux.until { |lines| assert_equal 20, lines.match_count }
@@ -1212,6 +1285,47 @@ class TestCore < TestInteractive
     # while wait-blocked
     tmux.send_keys %((seq 100; sleep 2) | #{FZF} --bind 'start:bg-transform(echo change-header:hello)+search(5)+wait'), :Enter
     tmux.until { |lines| assert(lines.any_include?('(..)') && lines.any_include?('hello')) }
+  end
+
+  def run_batched_query_transforms(opts = '')
+    # Keep the event loop busy while the two callbacks queue up in order.
+    tmux.send_keys "seq 5 | #{FZF} #{opts} --bind 'space:search(1)+bg-transform-query(sleep .1; echo 2)+" \
+                   "bg-transform(sleep .2; echo wait+show-input+change-prompt:DONE),one:unbind(one)+execute-silent(sleep .5)'", :Enter
+    tmux.until { |lines| assert_includes lines, '> 1' }
+    tmux.send_keys :Space
+  end
+
+  def test_wait_action_bg_transform_query
+    run_batched_query_transforms
+    tmux.until do |lines|
+      assert_equal 'DONE2', lines.last
+      assert_equal '> 2', lines[-3]
+    end
+  end
+
+  def test_wait_action_bg_transform_query_hidden
+    run_batched_query_transforms('--no-input')
+    tmux.until do |lines|
+      assert_equal 'DONE', lines.last
+      assert_equal '> 1', lines[-3]
+    end
+  end
+
+  def test_wait_action_bg_transform_restores_query
+    # Queue all three callbacks while the one binding runs. The last edit
+    # cancels the search that the middle callback expected to wait for.
+    tmux.send_keys "seq 5 | #{FZF} --bind 'space:change-query(1)+bg-transform-query(sleep .1; echo 2)+" \
+                   'bg-transform(sleep .2; echo wait+change-prompt:DONE)+bg-transform-query(sleep .3; echo 1),' \
+                   "one:execute-silent(echo {} >> #{tempname}; sleep .6)'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal 'DONE1', lines.last
+      assert_equal '> 1', lines[-3]
+    end
+    assert_equal %w[1], File.readlines(tempname, chomp: true)
+    tmux.send_keys '3'
+    tmux.until { |lines| assert_equal 'DONE13', lines.last }
   end
 
   def test_wait_action_bg_transform_join
@@ -1318,6 +1432,71 @@ class TestCore < TestInteractive
     tmux.until { |lines| assert(lines.any_include?('hello') && lines.any_include?('world') && !lines.any_include?('(..)')) }
   end
 
+  def test_wait_action_trigger_hides_input
+    tmux.send_keys "seq 5 | #{FZF} --bind 'space:trigger(a,b),a:change-query(2)+hide-input," \
+                   "b:wait+show-input+preview(echo item={})'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert lines.last.start_with?('> 2 ')
+      assert lines.any_include?('item=2')
+    end
+  end
+
+  def test_wait_action_trigger_preserves_search_override
+    tmux.send_keys "seq 5 | #{FZF} --bind 'space:trigger(a,b),a:change-query(2)+search(3),b:wait+preview(echo item={})'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert lines.any_include?('item=3')
+      assert lines.last.start_with?('> 2 ')
+    end
+  end
+
+  def test_wait_action_at_query_limit
+    tmux.send_keys "seq 5 | #{FZF} --query \"$(printf '%1000s' '')\" " \
+                   "--bind 'a:put(1)+trigger(x),x:wait+change-header(NESTED),b:put(1)+wait+change-header(DIRECT)," \
+                   "c:beginning-of-line+put(2)+wait+preview(echo item={})'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    # Appending at the limit cannot change the search.
+    tmux.send_keys 'a'
+    tmux.until { |lines| assert lines.any_include?('NESTED') }
+    tmux.send_keys 'b'
+    tmux.until { |lines| assert lines.any_include?('DIRECT') }
+    # Inserting at the start still changes the first 1000 characters.
+    tmux.send_keys 'c'
+    tmux.until { |lines| assert lines.any_include?('item=2') }
+  end
+
+  def test_wait_action_does_not_truncate_pending_edits
+    tmux.send_keys "seq 5 | #{FZF} --query \"$(printf '%1000s' 1)\" " \
+                   "--bind 'a:put(2)+wait+backward-delete-char+wait+change-header(DONE)," \
+                   "b:put(2)+wait+hide-input+change-header(HIDDEN),change:change-header(CHANGED)'", :Enter
+    tmux.until { |lines| assert_equal 1, lines.match_count }
+    # A no-op wait must leave the appended character for backspace to remove.
+    tmux.send_keys 'a'
+    tmux.until do |lines|
+      assert lines.any_include?('DONE')
+      assert_equal 1, lines.match_count
+    end
+    # Hiding the input must still discard the excess character at dispatch.
+    tmux.send_keys 'b'
+    tmux.until do |lines|
+      assert lines.any_include?('HIDDEN')
+      assert_includes lines, '> 1'
+    end
+  end
+
+  def test_wait_action_at_query_limit_in_change
+    # The change binding appends one character beyond the limit.
+    tmux.send_keys "seq 5 | #{FZF} --query \"$(printf '%999s' '')\" " \
+                   "--bind 'change:unbind(change)+put(2)+wait+transform-header:echo item={}'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys '1'
+    tmux.until { |lines| assert lines.any_include?('item=1') }
+  end
+
   def test_wait_action_cancel_rearm
     # Deferral works even when the wait is cancelled and re-armed within a
     # single action list. --query keeps 'cancel' non-fatal in case the Space
@@ -1339,7 +1518,7 @@ class TestCore < TestInteractive
   def test_wait_action_bracketed_paste
     # A wait armed by a binding fired from a pasted character must not break
     # bracketed paste handling: paste-end passes through the block so
-    # t.pasting is cleared and the pending search is dispatched
+    # paste mode ends and the pending search is dispatched
     tmux.send_keys %(seq 100 | #{FZF} --bind 'a:put(a)+wait+first'), :Enter
     tmux.until { |lines| assert_equal 100, lines.match_count }
     tmux.paste_bracketed('1a2')
@@ -1348,6 +1527,23 @@ class TestCore < TestInteractive
     # Filtering must still work afterwards
     tmux.send_keys 'C-u', '55'
     tmux.until { |lines| assert_equal 1, lines.match_count }
+  end
+
+  def test_wait_action_during_paste_without_pending_search
+    tmux.send_keys "seq 100 | #{FZF} --bind 'a:wait+first,b:backward-delete-char+wait+first'", :Enter
+    tmux.until { |lines| assert_equal 100, lines.match_count }
+    # The binding for a didn't edit the query. Keep the rest of the paste.
+    tmux.paste_bracketed('1a2')
+    tmux.until do |lines|
+      assert_equal '> 12', lines.last
+      assert_equal 1, lines.match_count
+    end
+    # Deleting 3 restores the pre-paste query, so there's nothing to wait for.
+    tmux.paste_bracketed('3b4')
+    tmux.until do |lines|
+      assert_equal '> 124', lines.last
+      assert_equal 0, lines.match_count
+    end
   end
 
   def test_wait_action_expect

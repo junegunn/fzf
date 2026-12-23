@@ -260,6 +260,15 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert lines.any_include?('q=[] prompt=AFTER') }
   end
 
+  def test_preview_after_multi_changes_query
+    tmux.send_keys "seq 10 20 | #{FZF} -m --no-sort --preview 'echo item={}' --bind 'multi:change-query(1)'", :Enter
+    tmux.until { |lines| assert lines.any_include?('item=10') }
+    tmux.send_keys :Tab
+    tmux.until { |lines| assert_equal 10, lines.match_count }
+    tmux.send_keys :Up
+    tmux.until { |lines| assert lines.any_include?('item=11') }
+  end
+
   def test_preview_asterisk_with_same_focus_and_count
     tmux.send_keys "printf 'ab\\na\\nb\\n' | #{FZF} --no-sort --query a --preview 'echo matches=[{*}]' " \
                    "--bind 'space:change-query(b)'", :Enter
