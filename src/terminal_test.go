@@ -13,6 +13,29 @@ import (
 	"github.com/junegunn/fzf/src/util"
 )
 
+func TestSelectionOrder(t *testing.T) {
+	const count = 4096
+	term := Terminal{multi: count}
+	term.selected = make(map[int32]selectedItem, count)
+	items := make([]Item, count)
+	// Select a batch in reverse index order, then reselect the first item.
+	for i := range items {
+		items[i].text.Index = int32(count - i - 1)
+		term.selectItem(&items[i])
+	}
+	term.deselectItem(&items[0])
+	term.selectItem(&items[0])
+	selected := term.sortSelected()
+	if len(selected) != count {
+		t.Fatalf("got %d selections, want %d", len(selected), count)
+	}
+	for i, sel := range selected {
+		if want := &items[(i+1)%count]; sel.item != want {
+			t.Fatalf("selection %d: got index %d, want %d", i, sel.item.Index(), want.Index())
+		}
+	}
+}
+
 func replacePlaceholderTest(template string, stripAnsi bool, delimiter Delimiter, printsep string, forcePlus bool, query string, allItems [3][]*Item) string {
 	replaced, tempFiles := replacePlaceholder(replacePlaceholderParams{
 		template:   template,

@@ -2,6 +2,7 @@ package fzf
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -512,27 +513,13 @@ type numLinesCacheValue struct {
 }
 
 type selectedItem struct {
-	at   time.Time
-	item *Item
+	order int64
+	item  *Item
 }
 
 type focusedItem struct {
 	major int // revision.major; changes on reload
 	item  *Item
-}
-
-type byTimeOrder []selectedItem
-
-func (a byTimeOrder) Len() int {
-	return len(a)
-}
-
-func (a byTimeOrder) Swap(i, j int) {
-	a[i], a[j] = a[j], a[i]
-}
-
-func (a byTimeOrder) Less(i, j int) bool {
-	return a[i].at.Before(a[j].at)
 }
 
 // EventTypes are listed in the order of their priority.
@@ -2275,7 +2262,7 @@ func (t *Terminal) UpdateList(result MatchResult) {
 			item := t.merger.Get(i).item
 			key := t.trackKeyFor(item, t.idNth)
 			if sel, found := t.pendingSelections[key]; found {
-				t.selected[item.Index()] = selectedItem{sel.at, item}
+				t.selected[item.Index()] = selectedItem{sel.order, item}
 				delete(t.pendingSelections, key)
 			}
 		}
@@ -2378,7 +2365,9 @@ func (t *Terminal) sortSelected() []selectedItem {
 	for _, sel := range t.selected {
 		sels = append(sels, sel)
 	}
-	sort.Sort(byTimeOrder(sels))
+	slices.SortFunc(sels, func(a, b selectedItem) int {
+		return cmp.Compare(a.order, b.order)
+	})
 	return sels
 }
 
@@ -6356,8 +6345,10 @@ func (t *Terminal) selectItem(item *Item) bool {
 		return true
 	}
 
-	t.selected[item.Index()] = selectedItem{time.Now(), item}
+	// Each selection gets a distinct version even when a bulk action
+	// selects several items in the same clock tick.
 	t.version++
+	t.selected[item.Index()] = selectedItem{t.version, item}
 
 	return true
 }
