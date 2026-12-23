@@ -246,11 +246,6 @@ func (t *Terminal) markOtherLine(line int) {
 	}
 }
 
-type fitpad struct {
-	fit int
-	pad int
-}
-
 type labelPrinter func(tui.Window, int)
 
 type markerClass int
@@ -474,7 +469,7 @@ type Terminal struct {
 	initFunc             func() error
 	prevLines            []itemLine
 	suppress             bool
-	startChan            chan fitpad
+	startChan            chan int // Initial item count for adaptive height, or -1
 	killChan             chan bool
 	killedChan           chan bool
 	serverInputChan      chan []*action
@@ -497,6 +492,7 @@ type Terminal struct {
 	lastFocus            focusedItem
 	areaLines            int
 	areaColumns          int
+	listRowReserved      bool
 	previewMode          previewMode
 	clickHeaderLine      int
 	clickHeaderColumn    int
@@ -1227,7 +1223,7 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		suppress:           true,
 		slab:               util.MakeSlab(slab16Size, slab32Size),
 		theme:              opts.Theme,
-		startChan:          make(chan fitpad, 1),
+		startChan:          make(chan int, 1),
 		killChan:           make(chan bool),
 		killedChan:         make(chan bool),
 		serverInputChan:    make(chan []*action, 100),
@@ -1610,7 +1606,7 @@ func (t *Terminal) visibleInputLinesInList() int {
 }
 
 // Extra number of lines needed to display fzf
-func (t *Terminal) extraLines() int {
+func (t *Terminal) extraLines(opts *previewOpts) int {
 	// borderLines() reports zero for BorderInline, but addInline() still
 	// reserves a divider line for it
 	sectionLines := func(shape tui.BorderShape) int {
@@ -1619,19 +1615,7 @@ func (t *Terminal) extraLines() int {
 		}
 		return borderLines(shape)
 	}
-	extra := 0
-	if !t.inputless {
-		extra++
-		if !t.noSeparatorLine() {
-			extra++
-		}
-		if t.inputBorderShape.Visible() {
-			extra += borderLines(t.inputBorderShape)
-		}
-	}
-	if t.listBorderShape.Visible() {
-		extra += borderLines(t.listBorderShape)
-	}
+	extra := t.inputHeight(opts) + borderLines(t.listBorderShape)
 	if t.headerVisible {
 		if t.hasHeaderWindow() {
 			extra += sectionLines(t.headerBorderShape)
@@ -1650,10 +1634,54 @@ func (t *Terminal) extraLines() int {
 }
 
 func (t *Terminal) MaxFitAndPad() (int, int) {
-	_, screenHeight, marginInt, paddingInt := t.adjustMarginAndPadding()
-	padHeight := marginInt[0] + marginInt[2] + paddingInt[0] + paddingInt[2]
-	fit := screenHeight - padHeight - t.extraLines()
-	return fit, padHeight
+	screenHeight := t.tui.MaxY()
+	opts, layout := t.windowLayout(t.tui.MaxX(), screenHeight, t.needPreviewWindow())
+	return layout.height - t.extraLines(opts), screenHeight - layout.height
+}
+
+func (t *Terminal) adaptiveHeight(items, limit int) int {
+	width := t.tui.MaxX()
+	heightFor := func(opts *previewOpts) int {
+		// Fit the original margins to this layout at the current limit.
+		// The startup layout may have needed less padding.
+		layout := t.fitLayout(width, limit, opts, t.inputHeight(opts))
+		height := items + t.extraLines(opts)
+		if opts != nil && opts.size.size > 0 {
+			border := borderLines(opts.Border(t.layout))
+			if !opts.aboveOrBelow() {
+				height = max(height, 1+border)
+			} else if opts.size.percent {
+				height = max(height+1+border, int(float64(height)*100/(100-opts.size.size)))
+			} else {
+				height += int(opts.size.size) + border
+			}
+		}
+		padding := limit - layout.height
+		return min(limit, height+padding)
+	}
+
+	if !t.needPreviewWindow() {
+		return heightFor(nil)
+	}
+	primary := &t.previewOpts
+	height := heightFor(primary)
+	usesPrimary := func(h int) bool {
+		opts, _ := t.windowLayout(width, h, true)
+		return opts == primary
+	}
+	if primary.alternative == nil || usesPrimary(height) {
+		return height
+	}
+
+	alternative := heightFor(primary.alternative)
+	if alternative > height && primary.aboveOrBelow() && usesPrimary(alternative) {
+		// Growing to fit the alternative can reactivate the primary layout.
+		// Stop at the first height where the primary layout applies.
+		return height + sort.Search(alternative-height, func(i int) bool {
+			return usesPrimary(height + i)
+		})
+	}
+	return alternative
 }
 
 func (t *Terminal) ansiLabelPrinter(str string, color *tui.ColorPair, fill bool) (labelPrinter, int) {
@@ -1774,14 +1802,14 @@ func (t *Terminal) parsePrompt(prompt string) (func(), int) {
 }
 
 func (t *Terminal) noSeparatorLine() bool {
-	return t.inputless || noSeparatorLine(t.infoStyle, t.separatorLength() > 0)
+	return t.inputless || noSeparatorLine(t.infoStyle, t.separatorLength(t.activePreviewOpts) > 0)
 }
 
 // Effective length of the horizontal separator. The default separator is
 // suppressed when the input section is already visually separated from the
 // list section by a border line.
-func (t *Terminal) separatorLength() int {
-	if t.separatorAuto && t.separatedByBorder() {
+func (t *Terminal) separatorLength(active *previewOpts) int {
+	if t.separatorAuto && t.separatedByBorder(active) {
 		return 0
 	}
 	return t.separatorLen
@@ -1811,7 +1839,7 @@ func inputBorderFacesList(layout layoutType, shape tui.BorderShape) bool {
 // Whether a border line is already drawn between the info line and the
 // section next to it on the list side, making the default horizontal
 // separator redundant
-func (t *Terminal) separatedByBorder() bool {
+func (t *Terminal) separatedByBorder(active *previewOpts) bool {
 	// The input border itself draws a line on the side facing the list section
 	if inputBorderFacesList(t.layout, t.inputBorderShape) {
 		return true
@@ -1826,23 +1854,18 @@ func (t *Terminal) separatedByBorder() bool {
 		}
 	}
 	if anyNext && t.hasPreviewer() {
-		// The separator is hidden only when every spec in the threshold chain
-		// displays a preview window at 'next' position with a border line
-		// facing the input section. We cannot single out the active spec;
-		// which one is active depends on the terminal size, and the
-		// resolution (computePreviewSize in resizeWindows) itself consults
-		// noSeparatorLine. When not every spec qualifies, err on the side of
-		// showing the separator.
 		if len(t.previewOpts.command) == 0 {
 			// No preview command, so no preview window is normally shown, but
 			// the preview(...) action can still display one at any time
 			return false
 		}
-		// NOTE: resizeWindows can clear 'hidden' mid-layout when the
-		// preview(...) action forces the window, so the frame being laid out
-		// can briefly disagree with this decision until the next relayout
+		// Only rely on a border common to every layout. When testing the
+		// threshold (active == nil), keep counting a border that replaced
+		// the separator before hide-preview. Restore the separator when
+		// drawing that hidden layout.
 		for po := &t.previewOpts; po != nil; po = po.alternative {
-			if po.position != posNext || po.hidden || po.size.size == 0 || !t.borderFacingInput(po.Border(t.layout)) {
+			hidden := po.hidden && (!po.wasSeparator || po == active)
+			if po.position != posNext || hidden || po.size.size == 0 || !t.borderFacingInput(po.Border(t.layout)) {
 				return false
 			}
 		}
@@ -2405,9 +2428,39 @@ func (t *Terminal) minPreviewSize(opts *previewOpts) (int, int) {
 	return minPreviewWidth, minPreviewHeight
 }
 
-func (t *Terminal) adjustMarginAndPadding() (int, int, [4]int, [4]int) {
-	screenWidth := t.tui.MaxX()
-	screenHeight := t.tui.MaxY()
+func (t *Terminal) inputHeight(active *previewOpts) int {
+	if t.inputless {
+		return 0
+	}
+	height := 2 + borderLines(t.inputBorderShape)
+	if noSeparatorLine(t.infoStyle, t.separatorLength(active) > 0) {
+		height--
+	}
+	return height
+}
+
+func (t *Terminal) computePreviewSize(opts *previewOpts, size sizeSpec, layout layoutSize) (int, int) {
+	if opts.aboveOrBelow() {
+		return calculateSize(layout.height, size, layout.minListHeight, layout.minPreviewHeight), layout.minPreviewHeight
+	}
+	minPreviewWidth, _ := t.minPreviewSize(opts)
+	minListWidth := minWidth
+	if t.listBorderShape.HasLeft() {
+		minListWidth += 2
+	}
+	if t.listBorderShape.HasRight() {
+		minListWidth++
+	}
+	return calculateSize(layout.width, size, minListWidth, minPreviewWidth), minPreviewWidth
+}
+
+type layoutSize struct {
+	margin, padding                 [4]int
+	width, height                   int // Inside the margins, outer border and padding
+	minListHeight, minPreviewHeight int
+}
+
+func (t *Terminal) fitLayout(screenWidth, screenHeight int, preview *previewOpts, inputHeight int) layoutSize {
 	marginInt := [4]int{}  // TRBL
 	paddingInt := [4]int{} // TRBL
 	sizeSpecToInt := func(index int, spec sizeSpec) int {
@@ -2453,46 +2506,83 @@ func (t *Terminal) adjustMarginAndPadding() (int, int, [4]int, [4]int) {
 		case tui.BorderRounded, tui.BorderSharp, tui.BorderBold, tui.BorderBlock, tui.BorderThinBlock, tui.BorderDouble, tui.BorderDashed:
 			extraMargin[idx] += 1 + bw*(idx%2)
 		}
-		marginInt[idx] = sizeSpecToInt(idx, sizeSpec) + extraMargin[idx]
+		marginInt[idx] = sizeSpecToInt(idx, sizeSpec)
 	}
 
 	adjust := func(idx1 int, idx2 int, maximum int, minimum int) {
-		if minimum > maximum {
-			minimum = maximum
-		}
+		// Only the user-specified space can shrink. The outer border is fixed.
+		desired := max(0, maximum-minimum-extraMargin[idx1]-extraMargin[idx2])
 		margin := marginInt[idx1] + marginInt[idx2] + paddingInt[idx1] + paddingInt[idx2]
-		if maximum-margin < minimum {
-			desired := maximum - minimum
+		if margin > desired {
 			paddingInt[idx1] = desired * paddingInt[idx1] / margin
 			paddingInt[idx2] = desired * paddingInt[idx2] / margin
-			marginInt[idx1] = max(extraMargin[idx1], desired*marginInt[idx1]/margin)
-			marginInt[idx2] = max(extraMargin[idx2], desired*marginInt[idx2]/margin)
+			marginInt[idx1] = desired * marginInt[idx1] / margin
+			marginInt[idx2] = desired * marginInt[idx2] / margin
 		}
+		marginInt[idx1] += extraMargin[idx1]
+		marginInt[idx2] += extraMargin[idx2]
 	}
 
 	minAreaWidth := minWidth
-	minAreaHeight := minHeight
-	if t.inputless {
-		minAreaHeight--
+	minPreviewHeight, sidePreviewHeight := 0, 0
+	if preview != nil && preview.size.size > 0 {
+		width, height := t.minPreviewSize(preview)
+		if preview.aboveOrBelow() {
+			minPreviewHeight = height
+			minAreaWidth = max(width, minAreaWidth)
+		} else {
+			sidePreviewHeight = height
+			minAreaWidth += width
+		}
 	}
-	if t.noSeparatorLine() {
-		minAreaHeight--
+
+	// Reserve a result until the input ends with just headers. Filtering
+	// to zero matches shouldn't change the layout.
+	listHeight := inputHeight + borderLines(t.listBorderShape)
+	if t.reading || t.count > 0 {
+		listHeight++
 	}
-	if t.needPreviewWindow() {
-		minPreviewWidth, minPreviewHeight := t.minPreviewSize(t.activePreviewOpts)
-		switch t.activePreviewOpts.position {
-		case posUp, posDown, posNext:
-			minAreaHeight += minPreviewHeight
-			minAreaWidth = max(minPreviewWidth, minAreaWidth)
-		case posLeft, posRight:
-			minAreaWidth += minPreviewWidth
-			minAreaHeight = max(minPreviewHeight, minAreaHeight)
+	// Only shrink the margins and preview for an embedded header if it
+	// can fit with the smallest preview and the fixed outer border.
+	if !t.hasHeaderWindow() && !t.hasHeaderLinesWindow() {
+		header := t.visibleHeaderLines()
+		if listHeight+header+minPreviewHeight <= screenHeight-extraMargin[0]-extraMargin[2] {
+			listHeight += header
 		}
 	}
 	adjust(1, 3, screenWidth, minAreaWidth)
-	adjust(0, 2, screenHeight, minAreaHeight)
+	adjust(0, 2, screenHeight, max(sidePreviewHeight, listHeight+minPreviewHeight))
 
-	return screenWidth, screenHeight, marginInt, paddingInt
+	return layoutSize{
+		margin:           marginInt,
+		padding:          paddingInt,
+		width:            screenWidth - marginInt[1] - marginInt[3] - paddingInt[1] - paddingInt[3],
+		height:           screenHeight - marginInt[0] - marginInt[2] - paddingInt[0] - paddingInt[2],
+		minListHeight:    listHeight,
+		minPreviewHeight: minPreviewHeight,
+	}
+}
+
+// Test the threshold against the configured primary layout, independent
+// of the previous frame and any manual resize. If the alternative wins,
+// fit the original margins and padding to its own minimum dimensions.
+func (t *Terminal) windowLayout(width, height int, withPreview bool) (*previewOpts, layoutSize) {
+	opts := &t.previewOpts
+	if withPreview && opts.size.size > 0 && opts.alternative != nil {
+		// Hiding a 'next' preview can restore the input separator. Test
+		// the threshold with the space available when the preview is shown.
+		layout := t.fitLayout(width, height, opts, t.inputHeight(nil))
+		if size, _ := t.computePreviewSize(opts, opts.size, layout); size < opts.threshold {
+			opts = opts.alternative
+		} else if !opts.hidden {
+			return opts, layout
+		}
+	}
+	var preview *previewOpts
+	if withPreview && !opts.hidden {
+		preview = opts
+	}
+	return opts, t.fitLayout(width, height, preview, t.inputHeight(opts))
 }
 
 func (t *Terminal) forceRerenderList() {
@@ -2652,11 +2742,34 @@ func (t *Terminal) placeInlineStack(slots []inlineSlot, startRow int, onTop bool
 
 func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	t.clearNumLinesCache()
-	screenWidth, screenHeight, marginInt, paddingInt := t.adjustMarginAndPadding()
+	wasActive := t.canPreview()
+	needPreview := t.needPreviewWindow()
+	// A one-off preview can be running at size zero with no window.
+	forcePreview := mode == previewForce || mode == previewKeep && t.previewMode == previewForce
+
+	screenWidth, screenHeight := t.tui.MaxX(), t.tui.MaxY()
+	opts, layout := t.windowLayout(screenWidth, screenHeight, needPreview || forcePreview)
+	// Only preview(...) can override hidden. Check the newly selected layout.
+	if mode == previewKeep && forcePreview && opts.hidden {
+		forcePreview = false
+		if !needPreview {
+			opts, layout = t.windowLayout(screenWidth, screenHeight, false)
+		}
+	} else if forcePreview && opts.hidden {
+		// Keep sharing the original alternative so explicit toggles survive
+		// a reset. Only this temporary reveal is undone.
+		if opts == t.initialPreviewOpts.alternative {
+			opts.restoreHidden = true
+		}
+		// Revealing a preview can change the margins. A border at 'next'
+		// can also replace the input separator and change the threshold.
+		opts.hidden = false
+		opts, layout = t.windowLayout(screenWidth, screenHeight, true)
+	}
+	marginInt, paddingInt := layout.margin, layout.padding
 	width := screenWidth - marginInt[1] - marginInt[3]
 	height := screenHeight - marginInt[0] - marginInt[2]
-	areaWidth := width - paddingInt[1] - paddingInt[3]
-	areaHeight := height - paddingInt[0] - paddingInt[2]
+	areaWidth, areaHeight := layout.width, layout.height
 	noBorder := tui.MakeBorderStyle(tui.BorderNone, t.unicode)
 	if !redrawBorder && t.window != nil && (areaWidth != t.areaColumns || areaHeight != t.areaLines) {
 		// Changing the input or preview can change the effective margins and
@@ -2704,7 +2817,6 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 		t.pborder = nil
 	}
 	previousPreview := t.activePreviewOpts
-	wasActive := t.canPreview()
 	hadPreviewWindow := t.hasPreviewWindow()
 	if hadPreviewWindow {
 		t.pwindow = nil
@@ -2740,121 +2852,27 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	}
 	width, height = areaWidth, areaHeight
 
-	// Adjust position and size of the list window if input border is set
-	inputBorderHeight := 0
-	availableLines := height
-
 	shift := 0
 	shrink := 0
 	hasHeaderWindow := t.hasHeaderWindow()
 	hasFooterWindow := len(t.footer) > 0
 	hasHeaderLinesWindow, headerLinesShape := t.determineHeaderLinesShape()
-	// Test thresholds against the configured size. A drag only changes the
-	// dimensions of the preview after its layout has been selected.
-	computePreviewSize := func(opts *previewOpts, size sizeSpec) (int, int) {
-		minPreviewWidth, minPreviewHeight := t.minPreviewSize(opts)
-		switch opts.position {
-		case posUp, posDown, posNext:
-			minWindowHeight := minHeight
-			if t.inputless {
-				minWindowHeight--
-			}
-			if t.noSeparatorLine() {
-				minWindowHeight--
-			}
-			return calculateSize(height, size, minWindowHeight, minPreviewHeight), minPreviewHeight
-		case posLeft, posRight:
-			minListWidth := minWidth
-			if t.listBorderShape.HasLeft() {
-				minListWidth += 2
-			}
-			if t.listBorderShape.HasRight() {
-				minListWidth++
-			}
-			return calculateSize(width, size, minListWidth, minPreviewWidth), minPreviewWidth
-		}
-		return 0, 0
-	}
-	hasInline := hasHeaderWindow && t.headerBorderShape == tui.BorderInline ||
-		hasHeaderLinesWindow && headerLinesShape == tui.BorderInline ||
-		hasFooterWindow && t.footerBorderShape == tui.BorderInline
-	needPreview := t.needPreviewWindow()
-	// A one-off preview can be running at size zero with no window.
-	forcePreview := mode == previewForce || mode == previewKeep && t.previewMode == previewForce
-	// Walk the threshold chain to determine the previewOpts that
-	// resizePreviewWindows will actually settle on. We need this here
-	// because hasInputWindow and the availableLines adjustment below run
-	// before resizePreviewWindows, and t.activePreviewOpts still holds the
-	// previous frame's resolution.
-	effectivePreviewOpts := &t.previewOpts
-	if needPreview || forcePreview {
-		opts := &t.previewOpts
-		for {
-			if opts.size.size == 0 || opts.threshold <= 0 || opts.alternative == nil {
-				break
-			}
-			if actual, _ := computePreviewSize(opts, opts.size); actual >= opts.threshold {
-				break
-			}
-			opts = opts.alternative
-			if opts.hidden {
-				break
-			}
-		}
-		effectivePreviewOpts = opts
-	}
-	// Only preview(...) can override hidden. For change-preview-window,
-	// check the newly selected layout, which may be an alternative.
-	if mode == previewKeep && effectivePreviewOpts.hidden {
-		forcePreview = false
-		if !needPreview {
-			effectivePreviewOpts = &t.previewOpts
-		}
-	}
 	t.previewMode = previewAuto
 	if forcePreview {
 		t.previewMode = previewForce
-		// Keep sharing the original alternative so subsequent explicit
-		// toggles survive a reset. Only this temporary reveal is undone.
-		if effectivePreviewOpts.hidden && effectivePreviewOpts == t.initialPreviewOpts.alternative {
-			effectivePreviewOpts.restoreHidden = true
-		}
 	}
-	hasInputWindow := !t.inputless && (t.inputBorderShape.Visible() || hasHeaderWindow || hasHeaderLinesWindow || effectivePreviewOpts.position == posNext)
-	inputWindowHeight := 2
-	if t.noSeparatorLine() {
-		inputWindowHeight--
-	}
+	hasInputWindow := !t.inputless && (t.inputBorderShape.Visible() || hasHeaderWindow || hasHeaderLinesWindow || opts.position == posNext)
+	inputBorderHeight := 0
 	if hasInputWindow {
-		inputBorderHeight = util.Constrain(borderLines(t.inputBorderShape)+inputWindowHeight, 0, availableLines)
+		inputBorderHeight = util.Constrain(t.inputHeight(opts), 0, height)
 		if t.layout == layoutReverse {
 			shift = inputBorderHeight
-			shrink = inputBorderHeight
-		} else {
-			shrink = inputBorderHeight
 		}
-		availableLines -= inputBorderHeight
-	} else if !t.inputless {
-		availableLines -= inputWindowHeight
+		shrink = inputBorderHeight
 	}
 
-	// Without inline sections this minimum also leaves space for the list.
-	// With inline sections we reserve the list separately below.
-	reservePreview := needPreview || forcePreview && hasInline
-	if reservePreview && effectivePreviewOpts.aboveOrBelow() && (!hasInline || forcePreview || !effectivePreviewOpts.hidden) {
-		_, minPreviewHeight := t.minPreviewSize(effectivePreviewOpts)
-		availableLines -= minPreviewHeight
-	}
-
-	// Leave room for the list border, any header drawn directly in the
-	// list window, and one item. Separate header windows are sized below.
-	if hasInline {
-		reservedHeaderLines := 0
-		if !hasHeaderWindow && !hasHeaderLinesWindow {
-			reservedHeaderLines = t.visibleHeaderLines()
-		}
-		availableLines -= borderLines(t.listBorderShape) + reservedHeaderLines + 1
-	}
+	t.listRowReserved = t.reading || t.count > 0
+	availableLines := height - layout.minListHeight - layout.minPreviewHeight
 
 	// Slices are ordered outer-to-inner: index 0 touches wborder's edge.
 	var inlineTop []inlineSlot
@@ -3035,21 +3053,18 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 		}
 		return 0
 	}
+	t.activePreviewOpts = opts
 	if needPreview || forcePreview {
-		var resizePreviewWindows func(previewOpts *previewOpts)
-		resizePreviewWindows = func(previewOpts *previewOpts) {
-			t.activePreviewOpts = previewOpts
-			if previewOpts.size.size == 0 {
-				if forcePreview {
-					previewOpts.hidden = false
-				}
-				return
+		if opts.size.size > 0 && !opts.hidden {
+			size := opts.size
+			if opts.dragSize > 0 {
+				size = sizeSpec{float64(opts.dragSize), false}
 			}
-			hasThreshold := previewOpts.threshold > 0 && previewOpts.alternative != nil
+			previewSize, minimum := t.computePreviewSize(opts, size, layout)
 			createPreviewWindow := func(y int, x int, w int, h int) {
 				pwidth := w
 				pheight := h
-				shape := previewOpts.Border(t.layout)
+				shape := opts.Border(t.layout)
 				previewBorder := tui.MakeBorderStyle(shape, t.unicode)
 				t.pborder = t.tui.NewWindow(y, x, w, h, tui.WindowPreview, previewBorder, false)
 				pwidth -= borderColumns(shape, bw)
@@ -3070,52 +3085,18 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					t.pwindow.Erase()
 				}
 			}
-			// Shared boilerplate for vertical positions (posUp/posDown/posNext):
-			// compute pheight, apply the threshold alternative, honor hidden,
-			// and update listStickToRight. Returns (pheight, true) when the
-			// caller should return early.
-			computeVerticalSize := func() (int, bool) {
-				pheight, minPreviewHeight := computePreviewSize(previewOpts, previewOpts.size)
-				if hasThreshold && pheight < previewOpts.threshold {
-					t.activePreviewOpts = previewOpts.alternative
-					if forcePreview {
-						previewOpts.alternative.hidden = false
-					}
-					if !previewOpts.alternative.hidden {
-						resizePreviewWindows(previewOpts.alternative)
-					}
-					return 0, true
-				}
-				if forcePreview {
-					previewOpts.hidden = false
-				}
-				if previewOpts.hidden {
-					return 0, true
-				}
-				listStickToRight = listStickToRight && !previewOpts.Border(t.layout).HasRight()
+			if opts.aboveOrBelow() {
+				listStickToRight = listStickToRight && !opts.Border(t.layout).HasRight()
 				if listStickToRight {
 					innerWidth++
 					width++
 				}
-				if previewOpts.dragSize > 0 {
-					pheight, _ = computePreviewSize(previewOpts, sizeSpec{float64(previewOpts.dragSize), false})
-				}
-				maxHeight := availableLines
-				if hasInline {
-					// The list has its own reserved rows, so the preview can
-					// use its minimum height plus all remaining space.
-					maxHeight += minPreviewHeight
-				}
-				return util.Constrain(pheight, minPreviewHeight, maxHeight), false
+				previewSize = util.Constrain(previewSize, minimum, minimum+availableLines)
 			}
-			switch previewOpts.position {
+			switch opts.position {
 			case posUp, posDown:
-				pheight, done := computeVerticalSize()
-				if done {
-					return
-				}
-
-				if previewOpts.position == posUp {
+				pheight := previewSize
+				if opts.position == posUp {
 					innerBorderFn(marginInt[0]+pheight, marginInt[3], width, height-pheight)
 					t.window = t.tui.NewWindow(
 						innerMarginInt[0]+pheight+shift+inlineTopLines, innerMarginInt[3], innerWidth, innerHeight-pheight-shrink-inlineTopLines-inlineBottomLines, tui.WindowList, noBorder, true)
@@ -3127,10 +3108,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					createPreviewWindow(marginInt[0]+height-pheight, marginInt[3], width, pheight)
 				}
 			case posNext:
-				pheight, done := computeVerticalSize()
-				if done {
-					return
-				}
+				pheight := previewSize
 				previewNextSize = pheight
 
 				if t.layout == layoutReverse {
@@ -3151,27 +3129,8 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					createPreviewWindow(inputBorderTop()-pheight, marginInt[3], width, pheight)
 				}
 			case posLeft, posRight:
-				pwidth, _ := computePreviewSize(previewOpts, previewOpts.size)
-				if hasThreshold && pwidth < previewOpts.threshold {
-					t.activePreviewOpts = previewOpts.alternative
-					if forcePreview {
-						previewOpts.alternative.hidden = false
-					}
-					if !previewOpts.alternative.hidden {
-						resizePreviewWindows(previewOpts.alternative)
-					}
-					return
-				}
-				if forcePreview {
-					previewOpts.hidden = false
-				}
-				if previewOpts.hidden {
-					return
-				}
-				if previewOpts.dragSize > 0 {
-					pwidth, _ = computePreviewSize(previewOpts, sizeSpec{float64(previewOpts.dragSize), false})
-				}
-				if previewOpts.position == posLeft {
+				pwidth := previewSize
+				if opts.position == posLeft {
 					// Put scrollbar closer to the right border for consistent look
 					if t.borderShape.HasRight() && !hasListBorder {
 						innerWidth++
@@ -3186,7 +3145,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 
 					// Clear characters on the margin
 					// fzf --bind 'space:toggle-preview' --preview ':' --preview-window left,1,border-none --footer-border --footer f --header h --header-border
-					if !previewOpts.Border(t.layout).HasRight() {
+					if !opts.Border(t.layout).HasRight() {
 						cleanLeft = append(cleanLeft, -2)
 					}
 					// fzf --bind 'space:toggle-preview' --preview ':' --preview-window left,1 --footer-border --footer f --header h --header-border
@@ -3201,7 +3160,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					//  fzf --preview 'seq 500' --preview-window border-left --border
 					//  fzf --preview 'seq 500' --preview-window border-left --border --list-border
 					//  fzf --preview 'seq 500' --preview-window border-left --border --input-border
-					listStickToRight = t.borderShape.HasRight() && !previewOpts.Border(t.layout).HasRight()
+					listStickToRight = t.borderShape.HasRight() && !opts.Border(t.layout).HasRight()
 					if listStickToRight {
 						innerWidth++
 						width++
@@ -3214,7 +3173,6 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 				}
 			}
 		}
-		resizePreviewWindows(&t.previewOpts)
 
 		if t.borderShape.HasRight() && !listStickToRight {
 			// Need to clear the extra margin between the borders
@@ -3233,8 +3191,6 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 				t.border.Print(" ")
 			}
 		}
-	} else {
-		t.activePreviewOpts = &t.previewOpts
 	}
 
 	// change-preview-window applies the new settings itself, including
@@ -3606,7 +3562,7 @@ func (t *Terminal) printInfoImpl() {
 	}
 	pos := 0
 	line := 0
-	separatorLen := t.separatorLength()
+	separatorLen := t.separatorLength(t.activePreviewOpts)
 	maxHeight := t.window.Height()
 	move := func(y int, x int, clear bool) bool {
 		if y < 0 || y >= maxHeight {
@@ -5722,8 +5678,8 @@ func (t *Terminal) processTabs(runes []rune, prefixWidth int) (string, int) {
 	return t.processTabsStr(string(runes), prefixWidth)
 }
 
-func (t *Terminal) printAll() {
-	t.resizeWindows(t.previewMode, true)
+func (t *Terminal) printAll(screenCleared bool) {
+	t.resizeWindows(t.previewMode, screenCleared)
 	t.printList()
 	t.printPrompt()
 	t.printInfo()
@@ -6108,7 +6064,7 @@ func (t *Terminal) fullRedraw() {
 	t.tui.Zoom(t.zoomed)
 	t.tui.Clear()
 	t.tui.Refresh()
-	t.printAll()
+	t.printAll(true)
 }
 
 func (t *Terminal) captureLine(template string) string {
@@ -6753,26 +6709,9 @@ func nextValue(expr string, isCurrent func(string) bool, isValid func(string) bo
 // Loop is called to start Terminal I/O
 func (t *Terminal) Loop() error {
 	// prof := profile.Start(profile.ProfilePath("/tmp/"))
-	fitpad := <-t.startChan
-	fit := fitpad.fit
-	if fit >= 0 {
-		pad := fitpad.pad
-		t.tui.Resize(func(termHeight int) int {
-			contentHeight := fit + t.extraLines()
-			if t.needPreviewWindow() {
-				if t.activePreviewOpts.aboveOrBelow() {
-					if t.activePreviewOpts.size.percent {
-						newContentHeight := int(float64(contentHeight) * 100. / (100. - t.activePreviewOpts.size.size))
-						contentHeight = max(contentHeight+1+borderLines(t.activePreviewOpts.Border(t.layout)), newContentHeight)
-					} else {
-						contentHeight += int(t.activePreviewOpts.size.size) + borderLines(t.activePreviewOpts.Border(t.layout))
-					}
-				} else {
-					// Minimum height if preview window can appear
-					contentHeight = max(contentHeight, 1+borderLines(t.activePreviewOpts.Border(t.layout)))
-				}
-			}
-			return min(termHeight, contentHeight+pad)
+	if items := <-t.startChan; items >= 0 {
+		t.tui.Resize(func(limit int) int {
+			return t.adaptiveHeight(items, limit)
 		})
 	}
 
@@ -7141,7 +7080,14 @@ func (t *Terminal) Loop() error {
 							}
 							break
 						}
-						t.printList()
+						// The initial layout can precede EOF. Reloading can also
+						// change whether the input has a row after the headers,
+						// which can change the preview layout and margins.
+						if t.listRowReserved != (t.reading || t.count > 0) {
+							t.printAll(false)
+						} else {
+							t.printList()
+						}
 						currentIndex := t.currentIndex()
 						if t.track.Current() && t.track.index != currentIndex {
 							t.track = trackDisabled
@@ -7176,13 +7122,13 @@ func (t *Terminal) Loop() error {
 						if t.headerBorderShape == tui.BorderInline {
 							// Inline labels sit on the separator inside wborder; re-run the
 							// full layout to repaint the separator + label together.
-							t.printAll()
+							t.printAll(false)
 						} else {
 							t.printLabel(t.headerBorder, t.headerLabel, t.headerLabelOpts, t.headerLabelLen, t.headerBorderShape, true)
 						}
 					case reqRedrawFooterLabel:
 						if t.footerBorderShape == tui.BorderInline {
-							t.printAll()
+							t.printAll(false)
 						} else {
 							t.printLabel(t.footerBorder, t.footerLabel, t.footerLabelOpts, t.footerLabelLen, t.footerBorderShape, true)
 						}
@@ -7191,7 +7137,7 @@ func (t *Terminal) Loop() error {
 						// section owns the adjacent edge. Rerun the layout to reuse that
 						// logic rather than duplicating it here.
 						if t.headerBorderShape == tui.BorderInline || t.headerLinesShape == tui.BorderInline || t.footerBorderShape == tui.BorderInline {
-							t.printAll()
+							t.printAll(false)
 						} else {
 							t.printLabel(t.wborder, t.listLabel, t.listLabelOpts, t.listLabelLen, t.listBorderShape, true)
 						}
@@ -7486,6 +7432,12 @@ func (t *Terminal) Loop() error {
 			t.resizeWindows(mode, false)
 			req(reqPrompt, reqList, reqInfo, reqHeader, reqFooter)
 		}
+		togglePreview := func() {
+			opts := t.activePreviewOpts
+			opts.wasSeparator = opts.position == posNext && !opts.hidden && t.separatedByBorder(nil)
+			opts.Toggle()
+			updatePreviewWindow(previewAuto)
+		}
 		// Apply section size changes before the next action reads the window
 		// dimensions. Drawing can wait until the whole binding has run.
 		updateLayout := func() {
@@ -7751,8 +7703,7 @@ func (t *Terminal) Loop() error {
 					act = t.hasPreviewWindow() || len(t.previewOpts.command) > 0
 				}
 				if act {
-					t.activePreviewOpts.Toggle()
-					updatePreviewWindow(previewAuto)
+					togglePreview()
 					if t.canPreview() {
 						refreshPreview(t.previewOpts.command)
 					} else {
@@ -8095,8 +8046,7 @@ func (t *Terminal) Loop() error {
 				}
 			case actClose:
 				if t.hasPreviewWindow() {
-					t.activePreviewOpts.Toggle()
-					updatePreviewWindow(previewAuto)
+					togglePreview()
 				} else {
 					req(reqQuit)
 				}
@@ -8985,14 +8935,11 @@ func (t *Terminal) Loop() error {
 				currentPreviewOpts := t.previewOpts
 				// Save the active layout before replacing the primary options.
 				currentActive := *t.activePreviewOpts
-				wasNoSeparatorLine := t.noSeparatorLine()
-				wasSeparatorLength := t.separatorLength()
+				wasInputHeight := t.inputHeight(t.activePreviewOpts)
+				wasSeparatorLength := t.separatorLength(t.activePreviewOpts)
 
-				// Reset temporary overrides without changing the current
-				// alternative used for comparison below.
-				if alt := t.initialPreviewOpts.alternative; alt != nil && (alt.dragSize > 0 || alt.restoreHidden) {
-					t.initialPreviewOpts = t.initialPreviewOpts.clone()
-					alt = t.initialPreviewOpts.alternative
+				// Reset temporary overrides but keep explicit visibility and wrap toggles.
+				if alt := t.initialPreviewOpts.alternative; alt != nil {
 					alt.dragSize = 0
 					if alt.restoreHidden {
 						alt.hidden = true
@@ -9017,47 +8964,31 @@ func (t *Terminal) Loop() error {
 					a.a = strings.Join(append(tokens[1:], tokens[0]), "|")
 				}
 
-				reusePreviewWindow := func() {
-					// Parsing can replace the alternative even when its layout
-					// is unchanged. Subsequent actions must use the new options.
-					if t.activePreviewOpts == currentPreviewOpts.alternative {
-						t.activePreviewOpts = &t.previewOpts
-						if t.previewOpts.alternative != nil {
-							t.activePreviewOpts = t.previewOpts.alternative
-						}
-					}
-					// The default separator depends on the whole threshold
-					// chain, so it can change even when the active layout doesn't.
-					if t.noSeparatorLine() != wasNoSeparatorLine {
-						// Number of lines changed; relayout
-						updatePreviewWindow(previewKeep)
-						req(reqPreviewRefresh)
-					} else if t.separatorLength() != wasSeparatorLength {
-						// Only the content of the info line changed
-						req(reqInfo)
-					}
+				// Compare the selected layouts. Even when the window can be
+				// reused, subsequent actions must use the newly parsed options.
+				next := &t.previewOpts
+				if next.alternative != nil {
+					withPreview := t.needPreviewWindow() || t.previewMode == previewForce
+					next, _ = t.windowLayout(t.tui.MaxX(), t.tui.MaxY(), withPreview)
 				}
-
-				// Full redraw
-				switch currentPreviewOpts.compare(t.activePreviewOpts, &t.previewOpts) {
-				case previewOptsSame:
-					reusePreviewWindow()
-				case previewOptsDifferentLayout:
-					// FIXME: One-time preview window can't reappear once hidden
-					// fzf --bind space:preview:ls --bind 'enter:change-preview-window:down|left|up|hidden|'
+				if !currentActive.sameGeometry(next) || t.inputHeight(next) != wasInputHeight {
 					updatePreviewWindow(previewKeep)
 					if !t.canPreview() {
 						t.cancelPreview()
 					} else if currentActive.hidden {
-						// A zero-sized preview also runs its command.
 						refreshPreview(t.previewOpts.command)
 					} else {
 						req(reqPreviewRefresh)
 					}
-				case previewOptsDifferentContentLayout:
-					t.previewed.version = 0
-					req(reqPreviewRefresh)
-					reusePreviewWindow()
+				} else {
+					t.activePreviewOpts = next
+					if !currentActive.sameContentLayout(next) {
+						t.previewed.version = 0
+						req(reqPreviewRefresh)
+					}
+					if t.separatorLength(t.activePreviewOpts) != wasSeparatorLength {
+						req(reqInfo)
+					}
 				}
 
 				previousOffset := t.previewer.offset

@@ -362,16 +362,15 @@ func Run(opts *Options) (int, error) {
 
 	// Handling adaptive height
 	maxFit := 0 // Maximum number of items that can fit on screen
-	padHeight := 0
 	heightUnknown := opts.Height.auto
 	if heightUnknown {
-		maxFit, padHeight = terminal.MaxFitAndPad()
+		maxFit, _ = terminal.MaxFitAndPad()
 	}
 	deferred := opts.Select1 || opts.Exit0 || opts.Sync
 	go terminal.Loop()
 	if !deferred && !heightUnknown {
 		// Start right away
-		terminal.startChan <- fitpad{-1, -1}
+		terminal.startChan <- -1
 	}
 
 	// Event coordination
@@ -389,11 +388,11 @@ func Run(opts *Options) (int, error) {
 			if items >= maxFit || final {
 				deferred = false
 				heightUnknown = false
-				terminal.startChan <- fitpad{min(items, maxFit), padHeight}
+				terminal.startChan <- items
 			}
 		} else if deferred {
 			deferred = false
-			terminal.startChan <- fitpad{-1, -1}
+			terminal.startChan <- -1
 		}
 	}
 

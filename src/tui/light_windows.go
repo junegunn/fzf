@@ -134,24 +134,26 @@ func (r *LightRenderer) rawSize() TermSize {
 	return TermSize{int(bufferInfo.Window.Bottom - bufferInfo.Window.Top), int(bufferInfo.Window.Right - bufferInfo.Window.Left), 0, 0}
 }
 
-func (r *LightRenderer) Size() TermSize {
-	var w, h int
-	var bufferInfo windows.ConsoleScreenBufferInfo
-	if err := windows.GetConsoleScreenBufferInfo(windows.Handle(r.outHandle), &bufferInfo); err != nil {
-		w = getEnv("COLUMNS", defaultWidth)
-		h = r.maxHeight(getEnv("LINES", defaultHeight))
-
-	} else {
-		w = int(bufferInfo.Window.Right - bufferInfo.Window.Left)
-		h = r.maxHeight(int(bufferInfo.Window.Bottom - bufferInfo.Window.Top))
+func (r *LightRenderer) consoleSize() TermSize {
+	size := r.rawSize()
+	if size == (TermSize{}) {
+		size.Columns = getEnv("COLUMNS", defaultWidth)
+		size.Lines = getEnv("LINES", defaultHeight)
 	}
-	return TermSize{h, w, 0, 0}
+	return size
+}
+
+func (r *LightRenderer) Size() TermSize {
+	size := r.consoleSize()
+	size.Lines = r.maxHeight(size.Lines)
+	return size
 }
 
 func (r *LightRenderer) updateTerminalSize() {
-	size := r.Size()
+	size := r.consoleSize()
+	// Adaptive height can depend on the preview layout at the new width.
 	r.width = size.Columns
-	r.height = size.Lines
+	r.height = r.maxHeight(size.Lines)
 }
 
 func (r *LightRenderer) findOffset() (row int, col int) {

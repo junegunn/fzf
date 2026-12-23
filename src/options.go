@@ -376,6 +376,7 @@ type previewOpts struct {
 	size          sizeSpec
 	dragSize      int  // Inner size in cells after a drag, or zero to use size
 	restoreHidden bool // A one-off preview temporarily revealed a hidden alternative
+	wasSeparator  bool // The preview border replaced the input separator before hiding
 	scroll        string
 	hidden        bool
 	wrap          bool
@@ -536,48 +537,14 @@ func (a previewOpts) aboveOrBelow() bool {
 	return a.size.size > 0 && (a.position == posUp || a.position == posDown || a.position == posNext)
 }
 
-type previewOptsCompare int
+func (a *previewOpts) sameGeometry(b *previewOpts) bool {
+	return a.position == b.position && a.size == b.size && a.dragSize == b.dragSize &&
+		a.border == b.border && a.hidden == b.hidden
+}
 
-const (
-	previewOptsSame previewOptsCompare = iota
-	previewOptsDifferentContentLayout
-	previewOptsDifferentLayout
-)
-
-func (o *previewOpts) compare(active *previewOpts, b *previewOpts) previewOptsCompare {
-	a := o
-
-	// The configured size and border determine which side of the threshold
-	// the preview falls on, even when the alternative itself is unchanged.
-	sameThreshold := o.position == b.position && o.threshold == b.threshold && o.size == b.size && o.border == b.border
-	// Alternative layout is being used
-	if o.alternative == active {
-		a = active
-
-		// If the other also has an alternative layout,
-		if b.alternative != nil {
-			// and if the same condition is the same, compare alt vs. alt.
-			if sameThreshold {
-				b = b.alternative
-			} else {
-				// If not, we pessimistically decide that the layouts may not be the same
-				return previewOptsDifferentLayout
-			}
-		}
-	} else if b.alternative != nil && !sameThreshold {
-		// We may choose the other's alternative layout, so let's be conservative.
-		return previewOptsDifferentLayout
-	}
-
-	if !(a.size == b.size && a.dragSize == b.dragSize && a.position == b.position && a.border == b.border && a.hidden == b.hidden) {
-		return previewOptsDifferentLayout
-	}
-
-	if a.wrap == b.wrap && a.wrapWord == b.wrapWord && a.headerLines == b.headerLines && a.info == b.info && a.scroll == b.scroll {
-		return previewOptsSame
-	}
-
-	return previewOptsDifferentContentLayout
+func (a *previewOpts) sameContentLayout(b *previewOpts) bool {
+	return a.wrap == b.wrap && a.wrapWord == b.wrapWord && a.headerLines == b.headerLines &&
+		a.info == b.info && a.scroll == b.scroll
 }
 
 func firstLine(s string) string {

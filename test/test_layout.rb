@@ -292,6 +292,21 @@ class TestLayout < TestInteractive
     tmux.until { |lines| assert_equal 'KEEP THIS LINE', lines.last }
   end
 
+  def test_header_lines_without_results
+    assert tmux.resize(width: 80, height: 9)
+    tmux.send_keys "seq 5 | #{FZF} --header-lines 5 --header-lines-border " \
+                   "--bind 'a:reload-sync(seq 6),b:reload-sync(seq 5)'", :Enter
+    check_empty = proc do |lines|
+      assert_includes lines[1], ' 5 '
+      assert_includes lines[-2], '0/0'
+    end
+    tmux.until(&check_empty)
+    tmux.send_keys :a
+    tmux.until { |lines| assert_equal '> 6', lines.first }
+    tmux.send_keys :b
+    tmux.until(&check_empty)
+  end
+
   def test_height_range_fit_preview_above
     tmux.send_keys 'seq 3 | fzf --height ~100% --info=inline --border rounded --preview-window border-rounded --preview "seq {}" --preview-window up,60%', :Enter
     expected = <<~OUTPUT
@@ -1479,7 +1494,7 @@ class TestLayout < TestInteractive
 
     # A border of the preview window at 'next' position facing the input
     # section hides the separator
-    tmux.send_keys %(seq 100 | #{FZF} --preview : --preview-window next,3), :Enter
+    tmux.send_keys %(seq 100 | #{FZF} --preview : --preview-window next,3,border-rounded), :Enter
     block = <<~BLOCK
       ╰────────────
         100/100
@@ -1491,12 +1506,12 @@ class TestLayout < TestInteractive
 
     # Same when every spec in the threshold chain is a bordered preview
     # window at 'next' position
-    tmux.send_keys %(seq 100 | #{FZF} --preview : --preview-window 'next,3,<15(next,3)'), :Enter
+    tmux.send_keys %(seq 100 | #{FZF} --preview : --preview-window 'next,3,border-rounded,<15(next,3)'), :Enter
     tmux.until { assert_block(block, it) }
   end
 
   def test_separator_with_preview_next_toggle
-    tmux.send_keys %(seq 100 | #{FZF} --preview 'echo hi' --preview-window next,3,hidden --bind space:toggle-preview), :Enter
+    tmux.send_keys %(seq 100 | #{FZF} --preview 'echo hi' --preview-window next,3,hidden,border-rounded --bind space:toggle-preview), :Enter
     hidden = <<~BLOCK
       > 1
         100/100 ──

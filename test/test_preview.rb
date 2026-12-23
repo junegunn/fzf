@@ -477,6 +477,20 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[-5], ' 3 ' }
   end
 
+  def test_preview_page_with_wrapped_header_and_body
+    assert tmux.resize(width: 80, height: 12)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo #{'x' * 90}; echo #{'y' * 90}; seq 30' " \
+                   "--preview-window 'down,6,~1,wrap' --bind 'd:preview-page-down,u:preview-page-up'", :Enter
+    tmux.until { |lines| assert_includes lines[-2], ' 2 ' }
+    tmux.send_keys :d
+    tmux.until { |lines| assert_includes lines[-5], ' 3 ' }
+    tmux.send_keys :u
+    tmux.until do |lines|
+      assert_includes lines[-5], ' yyy'
+      assert_includes lines[-2], ' 2 '
+    end
+  end
+
   def test_preview_page_cycle_with_initial_offset
     tmux.send_keys "seq 5 | #{FZF} --preview 'seq 6' --preview-window 'down,9,+4,cycle' " \
                    '--bind u:preview-page-up', :Enter
@@ -1597,6 +1611,94 @@ class TestPreview < TestInteractive
     end
   end
 
+  def test_one_off_preview_reveals_hidden_next
+    # The preview border replaces the input separator, leaving one result row.
+    assert tmux.resize(width: 80, height: 7)
+    tmux.send_keys "seq 5 | #{FZF} --info hidden --list-border --preview 'echo {}' " \
+                   "--preview-window next,1,hidden --bind 'space:preview(echo ONCE-{})'", :Enter
+    tmux.until { |lines| assert lines.any_include?('> 1') }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[4], 'ONCE-1'
+      assert_includes lines[1], '> 1'
+    end
+  end
+
+  def test_one_off_preview_rechecks_next_threshold
+    # Removing the separator lets the primary preview reach four rows.
+    assert tmux.resize(width: 80, height: 8)
+    tmux.send_keys "seq 5 | #{FZF} --info hidden --list-border --preview 'echo {}' " \
+                   "--preview-window 'next,99%,<4(next,1,hidden)' --bind 'space:preview(echo FIRST; echo SECOND)'", :Enter
+    tmux.until { |lines| assert_includes lines[4], '> 1' }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[5], 'SECOND'
+      assert_includes lines[1], '> 1'
+    end
+  end
+
+  def test_hide_preview_at_next_threshold
+    assert tmux.resize(width: 80, height: 8)
+    tmux.send_keys "seq 4 | #{FZF} --sync --info hidden --list-border --preview 'echo {} >> #{tempname}; echo ITEM-{}; echo SECOND' " \
+                   "--preview-window 'next,99%,<4(next,1)' --bind 'h:hide-preview,t:toggle-preview,c:close,s:show-preview'", :Enter
+    tmux.until { |lines| assert_includes lines[5], 'SECOND' }
+    # Restoring the input separator costs one row but must not switch layouts.
+    %i[h t c].each_with_index do |key, i|
+      tmux.send_keys key, :Up
+      tmux.until do |lines|
+        assert lines.any_include?("> #{i + 2}")
+        assert_includes lines[4], ' 1 '
+        refute lines.any_include?('ITEM-')
+      end
+      tmux.send_keys :s
+      tmux.until do |lines|
+        assert_includes lines[4], "ITEM-#{i + 2}"
+        assert_includes lines[5], 'SECOND'
+      end
+    end
+    assert_equal %w[1 2 3 4], File.readlines(tempname, chomp: true)
+  end
+
+  def test_hidden_next_preview_keeps_primary_layout
+    assert tmux.resize(width: 80, height: 8)
+    tmux.send_keys "seq 5 | #{FZF} --info hidden --list-border --preview 'echo ITEM-{}; echo SECOND' " \
+                   "--preview-window 'next,99%,<4(next,1)' --bind 'h:hide-preview+hide-input,s:show-input,r:change-preview-window()'", :Enter
+    tmux.until { |lines| assert_includes lines[5], 'SECOND' }
+    tmux.send_keys :h
+    tmux.until { |lines| assert_includes lines[-2], '> 1' }
+    tmux.send_keys :s
+    tmux.until { |lines| assert_includes lines[4], '> 1' }
+    assert tmux.resize(height: 9)
+    tmux.until { |lines| assert_includes lines[5], '> 1' }
+
+    # The alternative is still visible at its own size.
+    assert tmux.resize(height: 7)
+    tmux.until { |lines| assert_includes lines[4], 'ITEM-1' }
+    assert tmux.resize(height: 8)
+    tmux.until { |lines| assert_includes lines[4], '> 1' }
+    tmux.send_keys :r
+    tmux.until { |lines| assert_includes lines[5], 'SECOND' }
+  end
+
+  def test_show_hidden_next_alternative_after_hiding_primary
+    assert tmux.resize(width: 80, height: 9)
+    tmux.send_keys "seq 5 | #{FZF} --info hidden --list-border --preview 'echo ITEM-{}; echo SECOND' " \
+                   "--preview-window 'next,99%,<4(next,1,hidden)' --bind 'h:hide-preview,s:show-preview,p:preview(echo ONCE)'", :Enter
+    tmux.until { |lines| assert_includes lines[5], 'SECOND' }
+    tmux.send_keys :h
+    tmux.until { |lines| assert_includes lines[5], '> 1' }
+    assert tmux.resize(height: 8)
+    tmux.until { |lines| assert_includes lines[4], '> 1' }
+
+    # Revealing the alternative must not switch back to the hidden primary.
+    tmux.send_keys :p
+    tmux.until { |lines| assert_includes lines[4], 'ONCE' }
+    tmux.send_keys :h
+    tmux.until { |lines| assert_includes lines[4], '> 1' }
+    tmux.send_keys :s
+    tmux.until { |lines| assert_includes lines[4], 'ITEM-1' }
+  end
+
   def test_zero_height_preview_action_with_inline_footer
     assert tmux.resize(width: 80, height: 8)
     tmux.send_keys "seq 100 | #{FZF} --list-border --footer FOOT --footer-border inline " \
@@ -1606,6 +1708,107 @@ class TestPreview < TestInteractive
     tmux.until do |lines|
       assert_includes lines[-2], 'DONE'
       assert_includes lines[1], 'FOOT'
+    end
+  end
+
+  def test_vertical_preview_with_oversized_embedded_header
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 100 | #{FZF} --header \"$(seq 30 | sed s/^/H/)\" " \
+                   "--preview 'seq 100' --preview-window up,50% " \
+                   "--bind 'space:change-preview-window(up,50%,<6(right,50%))+change-prompt(READY)'", :Enter
+    check_preview = proc do |lines|
+      assert_match(/^│ 10 /, lines[10])
+      assert_equal '  H21', lines[12]
+      assert_equal '  H30', lines[-3]
+    end
+    tmux.until(&check_preview)
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal 'READY', lines.last
+      check_preview.call(lines)
+    end
+  end
+
+  def test_vertical_preview_with_embedded_header_lines_at_limit
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 19 | #{FZF} --header-lines 19 --preview 'seq 100' --preview-window down,50% " \
+                   "--bind 'space:reload-sync(seq 100)'", :Enter
+    # All 19 header lines fit if there is no result row.
+    tmux.until do |lines|
+      assert_equal '  19', lines.first
+      assert_includes lines[-2], '│ 1 '
+    end
+    # Even a one-row preview would leave no room for item 20.
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_includes lines[-2], '│ 10 ' }
+    # One more row lets the whole header and the first item fit.
+    assert tmux.resize(height: 25)
+    tmux.until do |lines|
+      assert_equal '> 20', lines.first
+      assert_equal '  19', lines[1]
+      assert_includes lines[-2], '│ 1 '
+    end
+  end
+
+  def test_oversized_embedded_header_keeps_margins
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 100 | #{FZF} --header \"$(seq 30 | sed s/^/H/)\" --margin 3,0", :Enter
+    tmux.until do |lines|
+      assert_equal '  H15', lines[3]
+      assert_equal 21, lines.length
+      assert_equal '>', lines.last
+    end
+  end
+
+  def test_oversized_embedded_header_keeps_padding_at_preview_threshold
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 100 | #{FZF} --header-lines 30 --padding 3,0 --preview 'seq 100' " \
+                   "--preview-window 'up,50%,<10(right,50%)'", :Enter
+    # The 18 rows inside the padding give the primary preview only 9 rows.
+    tmux.until do |lines|
+      assert_equal 21, lines.length
+      assert_match(/^  15 +│ 1 /, lines[4])
+    end
+  end
+
+  def test_hidden_preview_releases_space_for_embedded_header
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 100 | #{FZF} --header-lines 19 --margin 3,0 --preview 'echo PREVIEW' " \
+                   "--preview-window up,50%,hidden --bind 'space:preview(echo ONCE),h:hide-preview'", :Enter
+    check_hidden = proc do |lines|
+      assert_equal '> 20', lines[1]
+      assert_equal 23, lines.length
+    end
+    tmux.until(&check_hidden)
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_match(/^│ ONCE/, lines[4]) }
+    tmux.send_keys :h
+    tmux.until(&check_hidden)
+  end
+
+  def test_reload_restores_preview_margins_after_header_only_input
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 19 | #{FZF} --header-lines 19 --margin 3,0 --preview 'echo PREVIEW' " \
+                   "--preview-window 'up,50%,<6(right,50%)' --bind 'space:reload-sync(seq 20)'", :Enter
+    tmux.until { |lines| assert_includes lines[2], '│ PREVIEW' }
+    # The header and the result no longer fit above the input. Restore the
+    # margins and clear the old right preview and prompt from them.
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal ['', '', ''], lines.first(3)
+      assert_match(/^│ PREVIEW/, lines[4])
+      assert_equal 21, lines.length
+      assert_includes lines[-2], '1/1'
+    end
+  end
+
+  def test_hidden_vertical_preview_with_embedded_header_and_footer
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 100 | #{FZF} --header-lines 19 --footer \"$(seq 4)\" " \
+                   "--preview 'seq 100' --preview-window down,50%,hidden", :Enter
+    tmux.until do |lines|
+      assert_includes lines, '> 20'
+      assert_includes lines, '  19'
     end
   end
 
@@ -1704,6 +1907,44 @@ class TestPreview < TestInteractive
     assert_equal %w[DEFAULT-1- DEFAULT-1- DEFAULT-2-2], File.readlines(tempname, chomp: true)
   end
 
+  def test_vertical_preview_reserves_list_after_removing_inline_footer
+    assert tmux.resize(width: 80, height: 12)
+    tmux.send_keys "seq 5 | #{FZF} --list-border --header HEAD --footer FOOT --footer-border inline " \
+                   "--preview 'seq 100' --preview-window down,90% " \
+                   "--bind 'space:change-footer()+preview-bottom,b:change-preview-window(up,90%,border-none)+preview-bottom'", :Enter
+    tmux.until { |lines| assert_includes lines[3], '> 1 ' }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[1], '> 1 '
+      assert_includes lines[2], ' HEAD '
+      assert_includes lines[-2], ' 100 '
+    end
+    tmux.send_keys :b
+    tmux.until do |lines|
+      assert_equal '100', lines[5].strip
+      assert_includes lines[7], '> 1 '
+      assert_includes lines[8], ' HEAD '
+    end
+  end
+
+  def test_toggle_preview_with_oversized_header_lines
+    assert tmux.resize(width: 80, height: 10)
+    tmux.send_keys "seq 20 | #{FZF} --header-lines 8 --header-lines-border " \
+                   "--preview 'echo P-{}' --preview-window down --bind space:toggle-preview", :Enter
+    with_preview = proc do |lines|
+      assert_includes lines.first, '> 9'
+      assert_includes lines[-2], 'P-9'
+    end
+    tmux.until(&with_preview)
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal '>', lines.last
+      assert_includes lines.first, '> 9'
+    end
+    tmux.send_keys :Space
+    tmux.until(&with_preview)
+  end
+
   def test_toggle_input_restores_list_with_inline_header
     assert tmux.resize(width: 80, height: 24)
     tmux.send_keys "seq 5 | #{FZF} --list-border --header HEAD --header-border inline " \
@@ -1741,6 +1982,98 @@ class TestPreview < TestInteractive
     tmux.until do |lines|
       refute lines.any_include?(' HEAD ')
       assert_includes lines[-2], ' 100 '
+    end
+  end
+
+  def test_alternative_preview_adjusts_margins_on_resize
+    assert tmux.resize(width: 80, height: 12)
+    tmux.send_keys "seq 5 | #{FZF} --margin 4,0 --preview 'echo P-{}' " \
+                   "--preview-window 'right,40%,<40(down,50%)'", :Enter
+    check_down = proc do |lines|
+      assert_includes lines[3], '> 1'
+      assert_includes lines[4], '5/5'
+      assert_includes lines[7], 'P-1'
+    end
+    tmux.until(&check_down)
+    assert tmux.resize(width: 120)
+    tmux.until do |lines|
+      assert_includes lines[5], '> 1'
+      assert_includes lines[5], 'P-1'
+    end
+    assert tmux.resize(width: 80)
+    tmux.until(&check_down)
+  end
+
+  def test_one_off_preview_adjusts_padding_only_when_visible
+    assert tmux.resize(width: 80, height: 12)
+    tmux.send_keys "seq 5 | #{FZF} --padding 4,0 --preview-window down,0 " \
+                   "--bind 'a:preview(echo P-{}),b:change-preview-window(50%|0)'", :Enter
+    tmux.until { |lines| assert_includes lines[5], '> 1' }
+    tmux.send_keys :a, :b
+    tmux.until do |lines|
+      assert_includes lines[3], '> 1'
+      assert_includes lines[7], 'P-1'
+    end
+    tmux.send_keys :b
+    tmux.until do |lines|
+      assert_includes lines[5], '> 1'
+      assert_equal '>', lines.last
+    end
+  end
+
+  def test_alternative_preview_with_adaptive_height
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --height '~12' --preview 'echo P-{}' " \
+                   "--preview-window 'right,40%,<40(down,50%)'", :Enter
+    check_down = proc do |lines|
+      # Six rows each for the list (including input) and preview.
+      assert_includes lines, '  4'
+      assert_includes lines[-9], '> 1'
+      assert_includes lines[-5], 'P-1'
+    end
+    tmux.until(&check_down)
+    assert tmux.resize(width: 120)
+    tmux.until do |lines|
+      assert_includes lines[-7], '  5 '
+      assert_includes lines[-6], 'P-1'
+    end
+    assert tmux.resize(width: 80)
+    tmux.until(&check_down)
+  end
+
+  def test_adaptive_height_with_preview_borders_and_padding
+    tmux.send_keys "seq 5 | #{FZF} --height '~12' --style full --padding 2 " \
+                   "--preview 'echo P-{} lines=$FZF_LINES' --preview-window down", :Enter
+    tmux.until do |lines|
+      # One row of padding on each side leaves ten rows for the windows.
+      assert_includes lines[-9], '> 1 '
+      assert_includes lines[-3], ' P-1 lines=10 '
+    end
+  end
+
+  def test_adaptive_height_recomputes_preview_margins
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 3 | #{FZF} --height '~13' --margin 4,0 --preview 'echo P-{}' " \
+                   "--preview-window 'right,40%,<40(down,50%)'", :Enter
+    tmux.until { |lines| assert_includes lines[-2], 'P-1' }
+    assert tmux.resize(width: 120)
+    tmux.until do |lines|
+      assert_includes lines[-5], '  3 '
+      assert_includes lines[-4], 'P-1'
+      assert_includes lines[-3], '> 1 '
+    end
+    assert tmux.resize(width: 80)
+    tmux.until { |lines| assert_includes lines[-2], 'P-1' }
+  end
+
+  def test_adaptive_height_crosses_vertical_preview_threshold
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 1 | #{FZF} --height '~100%' --preview 'echo lines=$FZF_LINES' " \
+                   "--preview-window 'down,50%,<4(up,90%)'", :Enter
+    # At eight rows the primary preview reaches its four-row threshold.
+    tmux.until do |lines|
+      assert_includes lines[-7], '> 1'
+      assert_includes lines[-3], 'lines=8 '
     end
   end
 

@@ -339,8 +339,13 @@ func (r *LightRenderer) Init() error {
 	return nil
 }
 
-func (r *LightRenderer) Resize(maxHeightFunc func(int) int) {
-	r.maxHeightFunc = maxHeightFunc
+func (r *LightRenderer) Resize(fit func(int) int) {
+	// Adaptive height must stay within the original --height limit,
+	// including any space needed for the preview.
+	limit := r.maxHeightFunc
+	r.maxHeightFunc = func(termHeight int) int {
+		return fit(limit(termHeight))
+	}
 }
 
 func (r *LightRenderer) maxHeight(termHeight int) int {
