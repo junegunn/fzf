@@ -14,6 +14,7 @@ import (
 type MatchRequest struct {
 	chunks   []*Chunk
 	pattern  *Pattern
+	query    string
 	final    bool
 	sort     bool
 	revision revision
@@ -23,6 +24,7 @@ type MatchResult struct {
 	merger     *Merger
 	passMerger *Merger
 	cancelled  bool
+	query      string
 }
 
 func (mr MatchResult) cacheable() bool {
@@ -148,6 +150,8 @@ func (m *Matcher) Loop() {
 			if result.cacheable() {
 				m.mergerCache[patternString] = result
 			}
+			// Different inputs can share a normalized pattern and cached result.
+			result.query = request.query
 			m.eventBox.Set(EvtSearchFin, result)
 		}
 	}
@@ -164,12 +168,12 @@ func (m *Matcher) scan(request MatchRequest) MatchResult {
 	numChunks := len(request.chunks)
 	if numChunks == 0 {
 		m := EmptyMerger(request.revision)
-		return MatchResult{m, m, false}
+		return MatchResult{merger: m, passMerger: m}
 	}
 	pattern := request.pattern
 	passMerger := PassMerger(&request.chunks, m.tac, request.revision, pattern.startIndex)
 	if pattern.IsEmpty() {
-		return MatchResult{passMerger, passMerger, false}
+		return MatchResult{merger: passMerger, passMerger: passMerger}
 	}
 
 	minIndex := request.chunks[0].items[0].Index()
@@ -226,7 +230,7 @@ func (m *Matcher) scan(request MatchRequest) MatchResult {
 		}
 
 		if m.cancelScan.Get() || m.reqBox.Peek(reqReset) {
-			return MatchResult{nil, nil, wait()}
+			return MatchResult{cancelled: wait()}
 		}
 
 		if time.Since(startedAt) > progressMinDuration {
@@ -240,7 +244,7 @@ func (m *Matcher) scan(request MatchRequest) MatchResult {
 		partialResults[partialResult.index] = partialResult.matches
 	}
 	merger := NewMerger(pattern, partialResults, m.sort && request.pattern.sortable, m.tac, request.revision, minIndex, maxIndex)
-	return MatchResult{merger, passMerger, false}
+	return MatchResult{merger: merger, passMerger: passMerger}
 }
 
 // Reset is called to interrupt/signal the ongoing search
@@ -253,7 +257,10 @@ func (m *Matcher) Reset(chunks []*Chunk, patternRunes []rune, cancel bool, final
 	} else {
 		event = reqRetry
 	}
-	m.reqBox.Set(event, MatchRequest{chunks, pattern, final, sort, revision})
+	m.reqBox.Set(event, MatchRequest{
+		chunks: chunks, pattern: pattern, query: string(patternRunes),
+		final: final, sort: sort, revision: revision,
+	})
 }
 
 // CancelScan cancels any in-flight scan, waits for it to finish,

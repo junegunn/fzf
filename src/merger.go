@@ -85,6 +85,25 @@ func (mg *Merger) Length() int {
 	return mg.count
 }
 
+// Snapshots can copy chunks, so compare item indexes within the same revision.
+func (mg *Merger) sameItems(other *Merger) bool {
+	if mg == other {
+		return true
+	}
+	if mg.revision != other.revision || mg.count != other.count {
+		return false
+	}
+	if mg.pass && other.pass {
+		return mg.minIndex == other.minIndex && mg.tac == other.tac
+	}
+	for i := range mg.count {
+		if mg.Get(i).item.Index() != other.Get(i).item.Index() {
+			return false
+		}
+	}
+	return true
+}
+
 func (mg *Merger) First() Result {
 	if mg.tac && !mg.sorted {
 		return mg.Get(mg.count - 1)

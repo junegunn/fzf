@@ -203,6 +203,90 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], ' [/1 2//] ' }
   end
 
+  def test_refresh_preview_with_all_matches
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo q={q} matches=[{*}] | tee -a #{tempname}' --bind change:refresh-preview", :Enter
+    tmux.until { |lines| assert lines.any_include?('q= matches=[1 2 3 4 5]') }
+    # The change binding runs before the search finishes. Focus stays on 1.
+    tmux.send_keys '1'
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert lines.any_include?('q=1 matches=[1]')
+    end
+    assert_equal ['q= matches=[1 2 3 4 5]', 'q=1 matches=[1]'], File.readlines(tempname, chomp: true)
+  end
+
+  def test_refresh_preview_on_query_change
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo q=[{q}] count=$FZF_MATCH_COUNT | tee -a #{tempname}' " \
+                   '--bind change:refresh-preview', :Enter
+    tmux.until { |lines| assert lines.any_include?('q=[] count=5') }
+    tmux.send_keys '1'
+    tmux.until { |lines| assert lines.any_include?('q=[1] count=1') }
+    # A trailing space reuses the cached results for "1".
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('q=[1 ] count=1') }
+    assert_equal ['q=[] count=5', 'q=[1] count=1', 'q=[1 ] count=1'], File.readlines(tempname, chomp: true)
+  end
+
+  def test_refresh_preview_with_search_override
+    tmux.send_keys "seq 5 | #{FZF} --disabled --preview 'echo q={q} count=$FZF_MATCH_COUNT | tee -a #{tempname}' " \
+                   "--bind 'change:refresh-preview,space:search(1)+refresh-preview'", :Enter
+    tmux.until { |lines| assert lines.any_include?('q= count=5') }
+    tmux.send_keys 'x'
+    tmux.until { |lines| assert lines.any_include?('q=x count=5') }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('q=x count=1') }
+    assert_equal ['q= count=5', 'q=x count=5', 'q=x count=1'], File.readlines(tempname, chomp: true)
+  end
+
+  def test_refresh_preview_after_query_and_layout_change
+    # The header change requests a list redraw before the search finishes.
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo count=$FZF_MATCH_COUNT | tee -a #{tempname}' " \
+                   "--bind 'space:change-query(1)+change-header(HEAD)+refresh-preview'", :Enter
+    tmux.until { |lines| assert lines.any_include?('count=5') }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert lines.any_include?('HEAD')
+      assert lines.any_include?('count=1')
+    end
+    assert_equal %w[count=5 count=1], File.readlines(tempname, chomp: true)
+  end
+
+  def test_refresh_preview_after_restoring_query
+    # Restoring the original query in the same binding skips the search.
+    tmux.send_keys "seq 5 | #{FZF} --prompt BEFORE --preview 'echo q=[{q}] prompt=$FZF_PROMPT' " \
+                   "--bind 'space:change-query(1)+refresh-preview+clear-query+change-prompt(AFTER)'", :Enter
+    tmux.until { |lines| assert lines.any_include?('q=[] prompt=BEFORE') }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('q=[] prompt=AFTER') }
+  end
+
+  def test_preview_asterisk_with_same_focus_and_count
+    tmux.send_keys "printf 'ab\\na\\nb\\n' | #{FZF} --no-sort --query a --preview 'echo matches=[{*}]' " \
+                   "--bind 'space:change-query(b)'", :Enter
+    tmux.until { |lines| assert lines.any_include?('matches=[ab a]') }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert lines.any_include?('matches=[ab b]') }
+  end
+
+  def test_preview_asterisk_at_eof
+    File.mkfifo(tempname)
+    tmux.send_keys "(seq 5; cat #{FIFONAME}) | #{FZF} --preview 'echo {*}; seq 100; cat #{tempname}' " \
+                   "--bind 'space:preview-bottom,load:change-prompt(LOADED)'", :Enter
+    tmux.until { |lines| assert_includes lines[1], ' 1 2 3 4 5 ' }
+    File.open(FIFONAME, 'w') do |input|
+      input.puts 6
+      input.flush
+      tmux.until { |lines| assert_includes lines[1], ' 1 2 3 4 5 6 ' }
+      tmux.send_keys :Space
+      tmux.until { |lines| assert_includes lines[-2], ' 100 ' }
+    end
+    # After EOF, let the preview finish and check that it kept its position.
+    tmux.until { |lines| assert_includes lines.last, 'LOADED' }
+    File.write(tempname, "LAST\n")
+    lines = tmux.until { |screen| assert_includes screen[1], '/102 ' }
+    assert_includes lines[-2], ' 100 '
+  end
+
   def test_preview_file
     tmux.send_keys %[(echo foo bar; echo bar foo) | #{FZF} --multi --preview 'cat {+f} {+f2} {+nf} {+fn}' --print0], :Enter
     tmux.until { |lines| assert_includes lines[1], ' foo barbar00 ' }
@@ -1887,14 +1971,15 @@ class TestPreview < TestInteractive
   end
 
   def test_one_off_preview_after_changing_query
+    # Even a one-off command using {*} should survive the new result if focus stays put.
     tmux.send_keys "seq 5 | #{FZF} --preview 'echo DEFAULT-{}-{q} | tee -a #{tempname}' " \
-                   "--bind 'a:change-query(1)+preview(echo ONCE-{}-{q}),b:clear-query+refresh-preview," \
+                   "--bind 'a:change-query(1)+refresh-preview+preview(echo ONCE-{}-{q} {*}),b:clear-query+refresh-preview," \
                    "c:change-query(2)+preview(echo ONCE-{}-{q})'", :Enter
     tmux.until { |lines| assert lines.any_include?('DEFAULT-1-') }
     tmux.send_keys :a
     tmux.until do |lines|
       assert_equal 1, lines.match_count
-      assert lines.any_include?('ONCE-1-1')
+      assert lines.any_include?('ONCE-1-1 1 2 3 4 5')
     end
     tmux.send_keys :b
     tmux.until do |lines|

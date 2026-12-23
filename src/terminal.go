@@ -355,6 +355,7 @@ type Terminal struct {
 	yanked               []rune
 	input                []rune
 	inputOverride        *[]rune
+	resultQuery          string
 	pasting              *[]rune
 	multi                int
 	multiLine            bool
@@ -2023,13 +2024,15 @@ func (t *Terminal) getScrollbar() (int, int) {
 func (t *Terminal) Input() (bool, []rune) {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
-	paused := t.paused
-	src := t.input
+	paused, input := t.searchInput()
+	return paused, copySlice(input)
+}
+
+func (t *Terminal) searchInput() (bool, []rune) {
 	if t.inputOverride != nil {
-		paused = false
-		src = *t.inputOverride
+		return false, *t.inputOverride
 	}
-	return paused, copySlice(src)
+	return t.paused, t.input
 }
 
 // PauseRendering blocks the terminal from reading items.
@@ -2155,6 +2158,7 @@ func (t *Terminal) UpdateList(result MatchResult) {
 		t.progress = 100
 	}
 	t.merger = merger
+	t.resultQuery = result.query
 	t.resultMerger = merger
 	t.passMerger = result.passMerger
 	if t.raw {
@@ -6994,15 +6998,31 @@ func (t *Terminal) Loop() error {
 	previewIndex := minItem.Index()
 	var previewListVersion int64 = -1
 	var previewQuery string
-	refreshPreview := func(command string) {
-		if len(command) > 0 && t.canPreview() {
-			previewIndex = t.currentIndex()
-			previewListVersion = t.version
-			previewQuery = string(t.input)
-			_, list := t.buildPlusList(command, false)
-			t.cancelPreview()
-			t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, list, t.environForPreview(), previewQuery, t.lastAction, t.promptString})
+	var previewMerger *Merger
+	enqueuePreview := func(command string, oneOff bool) {
+		previewMerger = nil
+		if len(command) == 0 || !t.canPreview() {
+			return
 		}
+		// A change binding or a layout redraw can run before the search
+		// catches up. Let reqList refresh the preview with matching results.
+		if paused, query := t.searchInput(); !oneOff && !paused && string(query) != t.resultQuery {
+			previewListVersion = -1
+			return
+		}
+		previewIndex = t.currentIndex()
+		previewListVersion = t.version
+		previewQuery = string(t.input)
+		_, list := t.buildPlusList(command, false)
+		// Only the default preview should follow subsequent result sets.
+		if !oneOff && list[2] != nil {
+			previewMerger = t.merger
+		}
+		t.cancelPreview()
+		t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, list, t.environForPreview(), previewQuery, t.lastAction, t.promptString})
+	}
+	refreshPreview := func() {
+		enqueuePreview(t.previewOpts.command, false)
 	}
 
 	go func() { // Render loop
@@ -7099,8 +7119,13 @@ func (t *Terminal) Loop() error {
 								info = true
 							}
 						}
-						if previewIndex != currentIndex || previewListVersion != t.version {
-							refreshPreview(t.previewOpts.command)
+						if previewIndex != currentIndex || previewListVersion != t.version ||
+							previewMerger != nil && !previewMerger.sameItems(t.merger) {
+							refreshPreview()
+						} else if previewMerger != nil {
+							// EOF can produce a new merger with the same matches.
+							// Remember it so the next redraw skips the comparison.
+							previewMerger = t.merger
 						}
 					case reqJump:
 						if t.merger.Length() == 0 {
@@ -7161,7 +7186,7 @@ func (t *Terminal) Loop() error {
 								// Refresh on the next reqList even if focus hasn't changed.
 								previewListVersion = -1
 							} else {
-								refreshPreview(t.previewOpts.command)
+								refreshPreview()
 							}
 						}
 						if req == reqResize && t.hasResizeActions {
@@ -7705,7 +7730,7 @@ func (t *Terminal) Loop() error {
 				if act {
 					togglePreview()
 					if t.canPreview() {
-						refreshPreview(t.previewOpts.command)
+						refreshPreview()
 					} else {
 						// Discard the preview content so that it won't accidentally appear
 						// when preview window is re-enabled and previewDelay is triggered
@@ -7977,9 +8002,14 @@ func (t *Terminal) Loop() error {
 				if !t.hasPreviewWindow() {
 					updatePreviewWindow(previewForce)
 				}
-				refreshPreview(a.a)
+				enqueuePreview(a.a, true)
 			case actRefreshPreview:
-				refreshPreview(t.previewOpts.command)
+				refreshPreview()
+				// A later action can restore the query, so there may be
+				// no search to trigger the deferred refresh.
+				if previewListVersion == -1 {
+					req(reqList)
+				}
 			case actReplaceQuery:
 				current := t.currentItem()
 				if current != nil {
@@ -8929,7 +8959,7 @@ func (t *Terminal) Loop() error {
 				if t.previewOpts.command != a.a {
 					t.previewOpts.command = a.a
 					updatePreviewWindow(previewAuto)
-					refreshPreview(t.previewOpts.command)
+					refreshPreview()
 				}
 			case actChangePreviewWindow:
 				currentPreviewOpts := t.previewOpts
@@ -8976,7 +9006,7 @@ func (t *Terminal) Loop() error {
 					if !t.canPreview() {
 						t.cancelPreview()
 					} else if currentActive.hidden {
-						refreshPreview(t.previewOpts.command)
+						refreshPreview()
 					} else {
 						req(reqPreviewRefresh)
 					}

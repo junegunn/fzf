@@ -30,6 +30,23 @@ func TestEmptyMerger(t *testing.T) {
 	assert(t, len(EmptyMerger(r).merged) == 0, "Invalid merged list")
 }
 
+func TestMergerSameItems(t *testing.T) {
+	merger := func(indexes ...int32) *Merger {
+		list := make([]Result, len(indexes))
+		for i, index := range indexes {
+			list[i].item = &Item{text: util.Chars{Index: index}}
+		}
+		return NewMerger(nil, [][]Result{list}, true, false, revision{}, 0, 3)
+	}
+	mg := merger(0, 1, 2)
+	assert(t, mg.sameItems(merger(0, 1, 2)), "Copied items should compare equal")
+	assert(t, !mg.sameItems(merger(0, 2, 1)), "Order changed")
+	assert(t, !mg.sameItems(merger(0, 1)), "Count changed")
+	reloaded := merger(0, 1, 2)
+	reloaded.revision.bumpMajor()
+	assert(t, !mg.sameItems(reloaded), "Reload reused item indexes")
+}
+
 func buildLists(partiallySorted bool) ([][]Result, []Result) {
 	numLists := 4
 	lists := make([][]Result, numLists)
