@@ -3125,7 +3125,8 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 				pwidth := previewSize
 				if opts.position == posLeft {
 					// Put scrollbar closer to the right border for consistent look
-					if t.borderShape.HasRight() && !hasListBorder {
+					listStickToRight = t.borderShape.HasRight() && !hasListBorder
+					if listStickToRight {
 						innerWidth++
 					}
 					// Add a 1-column margin between the preview window and the main window
@@ -3166,24 +3167,6 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 				}
 			}
 		}
-
-		if t.borderShape.HasRight() && !listStickToRight {
-			// Need to clear the extra margin between the borders
-			// fzf --preview 'seq 1000' --preview-window border-left --bind space:change-preview-window:border-rounded --border vertical
-			// fzf --preview 'seq 1000' --preview-window up,hidden --bind space:toggle-preview --border vertical
-			y := 0
-			if t.borderShape.HasTop() {
-				y++
-			}
-			maxY := t.border.Height()
-			if t.borderShape.HasBottom() {
-				maxY--
-			}
-			for ; y < maxY; y++ {
-				t.border.Move(y, t.border.Width()-2)
-				t.border.Print(" ")
-			}
-		}
 	}
 
 	// change-preview-window applies the new settings itself, including
@@ -3205,6 +3188,12 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 			innerMarginInt[3],
 			innerWidth,
 			innerHeight-shrink-inlineTopLines-inlineBottomLines, tui.WindowList, noBorder, true)
+	}
+
+	// A previous list or preview scrollbar may have used the column just
+	// past the content area, before any right padding.
+	if t.borderShape.HasRight() && !listStickToRight && height > 0 {
+		t.tui.NewWindow(marginInt[0], marginInt[3]+width, 1, height, tui.WindowBase, noBorder, false).Erase()
 	}
 
 	if len(inlineTop)+len(inlineBottom) > 0 && t.wborder != nil {

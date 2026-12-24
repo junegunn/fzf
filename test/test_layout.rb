@@ -1728,6 +1728,18 @@ class TestLayout < TestInteractive
     tmux.until { assert_block(block, it) }
   end
 
+  def test_change_header_clears_old_scrollbar
+    assert tmux.resize(width: 80, height: 14)
+    tmux.send_keys "seq 100 | #{FZF} --border --header-border --scrollbar '#' --bind 'space:change-header(HEAD)'", :Enter
+    tmux.until { |lines| assert_includes lines[-4], '#│' }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[-5], ' HEAD '
+      assert_includes lines[-7], '# │'
+      refute lines.any_include?('#│')
+    end
+  end
+
   # https://github.com/junegunn/fzf/issues/4537
   def test_no_scrollbar_preview_toggle
     x = 'x' * 300

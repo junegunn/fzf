@@ -2474,6 +2474,17 @@ class TestPreview < TestInteractive
     end
   end
 
+  def test_change_preview_border_clears_scrollbar_in_padding
+    tmux.send_keys "seq 5 | #{FZF} --border --padding 1 --scrollbar '#' --preview 'seq 100' " \
+                   "--preview-window right,border-none --bind 'space:change-preview-window(border-rounded)'", :Enter
+    tmux.until { |lines| assert_includes lines[2], '1/100# │' }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[3], '1/100#│  │'
+      refute lines.any_include?('# │')
+    end
+  end
+
   def test_preview_window_hidden_on_focus
     tmux.send_keys "seq 3 | #{FZF} --preview 'echo {}' --bind focus:hide-preview", :Enter
     tmux.until { |lines| assert_includes lines, '> 1' }
