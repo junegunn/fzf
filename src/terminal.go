@@ -2735,7 +2735,7 @@ func (t *Terminal) placeInlineStack(slots []inlineSlot, startRow int, onTop bool
 
 func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	t.clearNumLinesCache()
-	wasActive := t.canPreview()
+	wasActive := t.previewActive()
 	needPreview := t.needPreviewWindow()
 	// A one-off preview can be running at size zero with no window.
 	forcePreview := mode == previewForce || mode == previewKeep && t.previewMode == previewForce
@@ -3188,7 +3188,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 
 	// change-preview-window applies the new settings itself, including
 	// when it can reuse the window without resizing it.
-	if mode != previewKeep && wasActive && t.canPreview() {
+	if mode != previewKeep && wasActive && t.previewActive() {
 		t.updatePreviewScroll(previousPreview, false)
 	}
 
@@ -6251,9 +6251,13 @@ func (t *Terminal) needPreviewWindow() bool {
 	return t.hasPreviewer() && len(t.previewOpts.command) > 0 && t.previewOpts.Visible()
 }
 
-// Check if previewer is currently in action (invisible previewer with size 0 or visible previewer)
-func (t *Terminal) canPreview() bool {
-	return t.hasPreviewer() && (t.activePreviewOpts.size.size == 0 && !t.activePreviewOpts.hidden || t.hasPreviewWindow())
+// A default or one-off preview can run at size zero without a window.
+func (t *Terminal) previewActive() bool {
+	if !t.hasPreviewer() || len(t.previewOpts.command) == 0 && t.previewMode != previewForce {
+		return false
+	}
+	opts := t.activePreviewOpts
+	return t.hasPreviewWindow() || opts.size.size == 0 && !opts.hidden
 }
 
 func (t *Terminal) hasPreviewWindow() bool {
@@ -6991,7 +6995,7 @@ func (t *Terminal) Loop() error {
 		// before the actions following wait resume.
 		t.wait.refresh = false
 		previewMerger = nil
-		if len(command) == 0 || !t.canPreview() {
+		if len(command) == 0 || !t.previewActive() {
 			return
 		}
 		previewIndex = t.currentIndex()
@@ -6999,9 +7003,13 @@ func (t *Terminal) Loop() error {
 		previewQuery = string(t.input)
 		previewResultQuery = t.resultQuery
 		_, list := t.buildPlusList(command, false)
-		// Only the default preview should follow subsequent result sets.
-		if !oneOff && list[2] != nil {
-			previewMerger = t.merger
+		if !oneOff {
+			// The default command replaces the one-off preview. It must
+			// respect hidden layouts on subsequent resizes.
+			t.previewMode = previewAuto
+			if list[2] != nil {
+				previewMerger = t.merger
+			}
 		}
 		t.cancelPreview()
 		t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, list, t.environForPreview(), previewQuery, t.lastAction, t.promptString})
@@ -7009,7 +7017,7 @@ func (t *Terminal) Loop() error {
 	refreshPreview := func() bool {
 		// A change binding or a layout redraw can run before the search
 		// catches up. Let reqList refresh the preview with matching results.
-		if t.canPreview() && !previewResultsReady() {
+		if t.previewActive() && !previewResultsReady() {
 			previewListVersion = -1
 			return false
 		}
@@ -7169,11 +7177,11 @@ func (t *Terminal) Loop() error {
 						if req == reqResize {
 							t.termSize = t.tui.Size()
 						}
-						wasActive := t.canPreview()
+						wasActive := t.previewActive()
 						t.fullRedraw()
 						// A zero-sized preview runs in the background. Start it
 						// when leaving a hidden layout, even without a window.
-						if !wasActive && t.canPreview() {
+						if !wasActive && t.previewActive() {
 							if t.listHeld() {
 								// Refresh on the next reqList even if focus hasn't changed.
 								previewListVersion = -1
@@ -7509,9 +7517,9 @@ func (t *Terminal) Loop() error {
 		// Apply section size changes before the next action reads the window
 		// dimensions. Drawing can wait until the whole binding has run.
 		updateLayout := func() {
-			wasActive := t.canPreview()
+			wasActive := t.previewActive()
 			updatePreviewWindow(t.previewMode)
-			if !wasActive && t.canPreview() {
+			if !wasActive && t.previewActive() {
 				// Start the preview on the next unblocked reqList.
 				previewListVersion = -1
 			}
@@ -7767,18 +7775,20 @@ func (t *Terminal) Loop() error {
 					pasteStart = nil
 				}
 			case actTogglePreview, actShowPreview, actHidePreview:
+				hasDefault := len(t.previewOpts.command) > 0
+				active := t.previewActive()
 				var act bool
 				switch a.t {
 				case actShowPreview:
-					act = !t.hasPreviewWindow() && len(t.previewOpts.command) > 0
+					act = hasDefault && !active
 				case actHidePreview:
-					act = t.hasPreviewWindow()
+					act = active
 				case actTogglePreview:
-					act = t.hasPreviewWindow() || len(t.previewOpts.command) > 0
+					act = hasDefault || active
 				}
 				if act {
 					togglePreview()
-					if t.canPreview() {
+					if t.previewActive() {
 						refresh = refreshPending
 					} else {
 						// Discard the preview content so that it won't accidentally appear
@@ -8048,7 +8058,7 @@ func (t *Terminal) Loop() error {
 				t.prompt, t.promptLen = t.parsePrompt(a.a)
 				req(reqPrompt)
 			case actPreview:
-				if !t.hasPreviewWindow() {
+				if !t.previewActive() {
 					updatePreviewWindow(previewForce)
 				}
 				refresh = noRefresh
@@ -9045,7 +9055,7 @@ func (t *Terminal) Loop() error {
 				}
 				if !currentActive.sameGeometry(next) || t.inputHeight(next) != wasInputHeight {
 					updatePreviewWindow(previewKeep)
-					if !t.canPreview() {
+					if !t.previewActive() {
 						t.cancelPreview()
 					} else if currentActive.hidden {
 						refresh = refreshPending
@@ -9213,7 +9223,7 @@ func (t *Terminal) Loop() error {
 			if !refreshPreview() && t.wait.blocked && len(t.wait.pending) > 0 {
 				t.wait.refresh = true
 			}
-		} else if queryChanged && t.canPreview() && len(t.previewOpts.command) > 0 && previewQuery != string(t.input) {
+		} else if queryChanged && t.previewActive() && len(t.previewOpts.command) > 0 && previewQuery != string(t.input) {
 			_, _, _, forceUpdate := hasPreviewFlags(t.previewOpts.command)
 			if forceUpdate {
 				previewListVersion = -1

@@ -1051,11 +1051,12 @@ border line.
 the list side: above the input in the default layout, below the input
 in \fB\-\-layout=reverse\fR.
 
-* If the argument contains \fB:hidden\fR, the preview window will be hidden by
-default until \fBtoggle\-preview\fR action is triggered.
+* With \fBhidden\fR, the preview is initially disabled. Use
+\fBshow\-preview\fR or \fBtoggle\-preview\fR to enable it.
 
-* If size is given as 0, preview window will not be visible, but fzf will still
-execute the command in the background.
+* If the size is 0, fzf runs the preview command in the background
+without displaying a window. \fBshow\-preview\fR, \fBhide\-preview\fR, and
+\fBtoggle\-preview\fR control background execution without changing the size.
 
 * Long lines are truncated by default. Line wrap can be enabled with
 \fBwrap\fR flag. \fBwrap\-word\fR flag enables word-level wrapping, which
@@ -2419,6 +2420,9 @@ cancelled.
 With \fBpreview(...)\fR action, you can specify multiple different preview
 commands in addition to the default preview command given by \fB\-\-preview\fR
 option.
+
+Without a default command, \fBhide\-preview\fR and \fBtoggle\-preview\fR
+dismiss a one-off preview. Only \fBpreview(...)\fR can restart it.
 
 e.g.
      # Default preview command with an extra preview binding

@@ -145,6 +145,52 @@ class TestPreview < TestInteractive
     end
   end
 
+  def test_show_and_hide_preview_size_0
+    FileUtils.touch(tempname)
+    tmux.send_keys "seq 4 | #{FZF} --sync --preview-window 0 --preview 'echo {} >> #{tempname}' " \
+                   "--bind 's:show-preview,h:hide-preview'", :Enter
+    wait { assert_equal %w[1], File.readlines(tempname, chomp: true) }
+
+    # The background preview is already active. Showing it again is a no-op.
+    tmux.send_keys :s, :Up
+    wait { assert_equal %w[1 2], File.readlines(tempname, chomp: true) }
+
+    tmux.send_keys :h, :Up
+    tmux.until { assert_includes it, '> 3' }
+    tmux.send_keys :h, :Up
+    tmux.until { assert_includes it, '> 4' }
+    tmux.send_keys :s
+    wait { assert_equal %w[1 2 4], File.readlines(tempname, chomp: true) }
+  end
+
+  def test_preview_size_0_without_default_command
+    FileUtils.touch(tempname)
+    tmux.send_keys "seq 3 | #{FZF} --sync --preview-window 0 " \
+                   "--bind 't:toggle-preview,h:hide-preview,s:show-preview,c:change-preview(echo {} >> #{tempname})'", :Enter
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+
+    # With no preview to control, leave the initial visibility unchanged.
+    tmux.send_keys :t, :h, :s, :c
+    wait { assert_equal %w[1], File.readlines(tempname, chomp: true) }
+    tmux.send_keys :Up
+    wait { assert_equal %w[1 2], File.readlines(tempname, chomp: true) }
+  end
+
+  def test_toggle_zero_sized_one_off_preview
+    tmux.send_keys "seq 3 | #{FZF} --preview-window 0 " \
+                   "--bind 'p:preview(echo ONCE; touch #{tempname}),t:toggle-preview,r:change-preview-window(50%)+change-prompt(READY)'", :Enter
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+    tmux.send_keys :p
+    wait { assert_path_exists tempname }
+
+    # The first toggle dismisses the preview. The second has no command to run.
+    tmux.send_keys :t, :t, :r
+    tmux.until do |lines|
+      assert_equal 'READY', lines.last
+      refute lines.any_include?('ONCE')
+    end
+  end
+
   def test_preview_size_0_hidden
     tmux.send_keys %(seq 100 | #{FZF} --reverse --preview 'echo {} >> #{tempname}; echo ' --preview-window 0,hidden --bind space:toggle-preview), :Enter
     tmux.until { |lines| assert_equal 100, lines.match_count }
@@ -1763,6 +1809,47 @@ class TestPreview < TestInteractive
     assert tmux.resize(width: 120)
     tmux.until { |lines| assert_includes lines[1], ' 52/100 ' }
     assert_equal %w[1], File.readlines(tempname, chomp: true)
+  end
+
+  def check_one_off_preview_at_zero(alternative, initial)
+    assert tmux.resize(width: 80, height: 12)
+    FileUtils.touch(tempname)
+    tmux.send_keys "seq 3 | #{FZF} --sync --preview 'echo {} >> #{tempname}; echo DEFAULT-{}' " \
+                   "--preview-window 'down,9,hidden,<10(#{alternative})' " \
+                   "--bind 'p:preview(echo ONCE >> #{tempname}),h:hide-input'", :Enter
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+    wait { assert_equal initial, File.readlines(tempname, chomp: true) }
+    tmux.send_keys :p
+    wait { assert_equal initial + %w[ONCE], File.readlines(tempname, chomp: true) }
+    tmux.send_keys :Up
+    wait { assert_equal initial + %w[ONCE 2], File.readlines(tempname, chomp: true) }
+
+    # Hiding the input frees enough rows for the hidden primary layout.
+    tmux.send_keys :h
+    tmux.until { |lines| assert_equal ['  3', '> 2', '  1'], lines.last(3) }
+  end
+
+  def test_one_off_preview_at_zero_respects_hidden_layout
+    check_one_off_preview_at_zero('right,0', %w[1])
+  end
+
+  def test_default_preview_after_revealing_hidden_alternative
+    check_one_off_preview_at_zero('right,0,hidden', [])
+  end
+
+  def test_resize_after_default_preview_replaces_one_off
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 3 | #{FZF} --preview 'echo DEFAULT-{}' " \
+                   "--preview-window 'right,50%,hidden,<50(down,40%,hidden)' --bind 'p:preview(echo ONCE)'", :Enter
+    tmux.until { |lines| assert_includes lines, '> 1' }
+    tmux.send_keys :p
+    tmux.until { |lines| assert lines.any_include?('ONCE') }
+    tmux.send_keys :Up
+    tmux.until { |lines| assert lines.any_include?('DEFAULT-2') }
+    assert tmux.resize(width: 120)
+    tmux.until { |lines| assert_equal '> 2', lines[-4] }
+    assert tmux.resize(width: 80)
+    tmux.until { |lines| assert lines.any_include?('DEFAULT-2') }
   end
 
   def test_resize_from_hidden_to_zero_height_alternative
