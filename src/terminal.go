@@ -4732,21 +4732,17 @@ func (t *Terminal) renderPreviewSpinner() {
 	}
 }
 
-// Offsets count input lines, but a wrapped header can occupy more rows.
+// A header line can wrap across rows or take none (e.g. a Kitty transmission).
 // Leave at least one body line in the output and one row in the window.
 func (t *Terminal) previewHeaderSize(lines []string) (int, int) {
 	if !t.hasPreviewWindow() {
 		return 0, 0
 	}
 	n := t.activePreviewOpts.headerLines
-	height := t.pwindow.Height()
-	// Splitting the output into header and body could cut through an image.
-	if n == 0 || n >= min(len(lines), height) || containsImage(lines[:n]) {
+	if n == 0 || n >= len(lines) {
 		return 0, 0
 	}
-	if !t.activePreviewOpts.wrap {
-		return n, n
-	}
+	height := t.pwindow.Height()
 	rows := 0
 	for _, line := range lines[:n] {
 		lineRows, _ := t.previewLineHeight(line)
@@ -4754,6 +4750,10 @@ func (t *Terminal) previewHeaderSize(lines []string) (int, int) {
 		if rows >= height {
 			return 0, 0
 		}
+	}
+	// Splitting the output into header and body could cut through an image.
+	if containsImage(lines[:n]) {
+		return 0, 0
 	}
 	return n, rows
 }
@@ -5072,8 +5072,21 @@ func extractPassThroughs(line string) ([]string, string, int) {
 	return passThroughs, transformed, first
 }
 
-// Measurement and drawing must agree on which part of a line is text.
-func (t *Terminal) parsePreviewLine(line string, maxWidth int) ([]string, string, int) {
+// Measurement and drawing use the same image placement and text origin.
+type previewLine struct {
+	text      string
+	sequences []string
+	indent    int
+	imageRows int
+	image     bool
+}
+
+func (p previewLine) hasText() bool {
+	// Spaces and controls after an image don't consume another row.
+	return len(p.sequences) == 0 || p.text != "" && (p.imageRows == 0 || hasVisibleContent(p.text))
+}
+
+func (t *Terminal) parsePreviewLine(line string, maxWidth, height int) previewLine {
 	passThroughs, line, first := extractPassThroughs(line)
 
 	// Spaces before an image shift it to the right (e.g. chafa --align hcenter)
@@ -5091,7 +5104,15 @@ func (t *Terminal) parsePreviewLine(line string, maxWidth int) ([]string, string
 
 	passThroughs = slices.DeleteFunc(passThroughs, func(s string) bool { return !isSafePassThrough(s) })
 	line = strings.TrimLeft(strings.TrimRight(line, "\r\n"), "\r")
-	return passThroughs, line, indent
+	p := previewLine{text: line, sequences: passThroughs, indent: indent}
+	// Sequences on the same input line share an origin. Place text below
+	// the tallest image, regardless of the order of the sequences.
+	for _, seq := range passThroughs {
+		rows, image := t.imageRows(seq, height)
+		p.imageRows = max(p.imageRows, rows)
+		p.image = p.image || image
+	}
+	return p
 }
 
 // splitOnIND breaks a preview line on IND (ESC D), which moves the cursor
@@ -5170,8 +5191,7 @@ type previewScrollKey struct {
 	numLines    int
 	width       int
 	height      int
-	termLines   int
-	pxHeight    int
+	termSize    tui.TermSize
 	headerLines int
 	wrap        bool
 	wrapWord    bool
@@ -5183,8 +5203,7 @@ func (t *Terminal) previewScroll() previewScroll {
 	opts := t.activePreviewOpts
 	key := previewScrollKey{
 		version: t.previewer.version, numLines: len(t.previewer.lines),
-		width: t.pwindow.Width(), height: t.pwindow.Height(),
-		termLines: t.termSize.Lines, pxHeight: t.termSize.PxHeight,
+		width: t.pwindow.Width(), height: t.pwindow.Height(), termSize: t.termSize,
 		headerLines: opts.headerLines, wrap: opts.wrap, wrapWord: opts.wrapWord,
 	}
 	p := &t.previewer
@@ -5287,28 +5306,18 @@ func (t *Terminal) previewLineHeight(line string) (int, bool) {
 	}
 
 	maxWidth := t.pwindow.Width()
-	sequences, line, _ := t.parsePreviewLine(line, maxWidth)
-	imageRows := 0
-	for _, seq := range sequences {
-		rows, _ := t.imageRows(seq, t.pwindow.Height())
-		imageRows += rows
-	}
-	if len(sequences) > 0 && (len(line) == 0 || imageRows > 0 && !hasVisibleContent(line)) {
-		return imageRows, imageRows > 0
+	p := t.parsePreviewLine(line, maxWidth, t.pwindow.Height())
+	if !p.hasText() {
+		return p.imageRows, p.imageRows > 0
 	}
 	if !t.activePreviewOpts.wrap || maxWidth <= 0 {
-		return imageRows + 1, false
-	}
-
-	subLines := []string{line}
-	if t.activePreviewOpts.wrapWord {
-		subLines = t.wordWrapAnsiLine(line, maxWidth, t.previewWrapSignWidth)
+		return p.imageRows + 1, false
 	}
 
 	// A wide character can leave an unused column at a line break.
 	// Expand tabs before character wrapping, as renderPreviewText does.
-	total, prefixWidth := imageRows, 0
-	for _, sub := range subLines {
+	total, prefixWidth := p.imageRows, p.indent
+	for _, sub := range t.previewTextLines(p, maxWidth) {
 		text, _, _ := extractColor(sub, nil, nil)
 		if strings.Contains(text, "\t") {
 			text, _ = t.processTabsStr(text, prefixWidth)
@@ -5319,14 +5328,21 @@ func (t *Terminal) previewLineHeight(line string) (int, bool) {
 	return total, false
 }
 
-func (t *Terminal) wordWrapAnsiLine(line string, maxWidth int, wrapSignWidth int) []string {
+func (t *Terminal) previewTextLines(p previewLine, maxWidth int) []string {
+	if t.activePreviewOpts.wrapWord {
+		return t.wordWrapAnsiLine(p.text, maxWidth, p.indent)
+	}
+	return []string{p.text}
+}
+
+func (t *Terminal) wordWrapAnsiLine(line string, maxWidth, indent int) []string {
 	if maxWidth <= 0 {
 		return []string{line}
 	}
 
 	var result []string
 	lineStart := 0
-	width := 0
+	width := indent
 	lastSpaceStart := -1
 	lastSpaceEnd := -1
 	widthBeforeLastSpace := 0
@@ -5373,7 +5389,7 @@ func (t *Terminal) wordWrapAnsiLine(line string, maxWidth int, wrapSignWidth int
 				lastSpaceStart = -1
 				lastSpaceEnd = -1
 				widthBeforeLastSpace = 0
-				max = maxWidth - wrapSignWidth
+				max = maxWidth - t.previewWrapSignWidth
 			}
 		}
 		pos = printableEnd
@@ -5402,12 +5418,11 @@ Loop:
 			ansi.lbg = -1
 		}
 
-		passThroughs, line, indent := t.parsePreviewLine(line, maxWidth)
-
 		if lineNo >= height || t.pwindow.Y() == height-1 && t.pwindow.X() > 0 {
 			t.previewed.filled = true
 			break
 		} else if lineNo >= 0 {
+			p := t.parsePreviewLine(line, maxWidth, height)
 			x := t.pwindow.X()
 			y := t.pwindow.Y()
 			if spinnerRedraw && lineNo > 0 {
@@ -5415,14 +5430,13 @@ Loop:
 				t.renderPreviewSpinner()
 				t.pwindow.Move(y, x)
 			}
-			for idx, passThrough := range passThroughs {
-				requiredLines, isImage := t.imageRows(passThrough, height)
-				if isImage {
+			if len(p.sequences) > 0 {
+				if p.image {
 					t.previewed.wipe = true
 				}
 
 				// Render wireframe when the image cannot be displayed entirely
-				if requiredLines > 0 && y+requiredLines > height {
+				if y+p.imageRows > height {
 					top := true
 					for ; y < height; y++ {
 						t.pwindow.MoveAndClear(y, 0)
@@ -5435,45 +5449,42 @@ Loop:
 				}
 
 				// Clear previous wireframe or any other text
-				if (t.previewed.wireframe || isImage && !t.previewed.image) && !wiped {
+				if (t.previewed.wireframe || p.image && !t.previewed.image) && !wiped {
 					wiped = true
 					for i := y + 1; i < height; i++ {
 						t.pwindow.MoveAndClear(i, 0)
 					}
 				}
-				image = image || isImage
-				if idx == 0 {
-					t.pwindow.MoveAndClear(y, x)
+				image = image || p.image
+				t.pwindow.MoveAndClear(y, x)
+				for idx, seq := range p.sequences {
+					if idx > 0 || p.indent > 0 {
+						t.pwindow.Move(y, x+p.indent)
+					}
+					t.tui.PassThrough(wrapPassThrough(seq, inTmux))
 				}
-				if idx > 0 || indent > 0 {
-					t.pwindow.Move(y, x+indent)
-				}
-				t.tui.PassThrough(wrapPassThrough(passThrough, inTmux))
-
-				if requiredLines > 0 {
-					if y+requiredLines == height {
+				if p.imageRows > 0 {
+					if y+p.imageRows == height {
 						t.pwindow.Move(height-1, maxWidth-1)
 						t.previewed.filled = true
 						break Loop
 					}
-					t.pwindow.MoveAndClear(y+requiredLines, 0)
-					// Text after the image starts below it
-					if indent > 0 && len(line) > 0 {
-						t.pwindow.Move(y+requiredLines, x+indent)
-					}
+					t.pwindow.MoveAndClear(y+p.imageRows, 0)
 				}
-			}
-
-			if len(passThroughs) > 0 && len(line) == 0 {
-				continue
-			}
-
-			// Pre-split line into sub-lines for word wrapping
-			var subLines []string
-			if t.activePreviewOpts.wrapWord {
-				subLines = t.wordWrapAnsiLine(line, maxWidth, t.previewWrapSignWidth)
-			} else {
-				subLines = []string{line}
+				if !p.hasText() {
+					// A standalone Kitty command leaves the cursor on the same row.
+					if p.imageRows == 0 && p.indent > 0 {
+						t.pwindow.Move(y, 0)
+					}
+					// Keep color changes for subsequent lines.
+					if p.text != "" {
+						_, _, ansi = extractColor(p.text, ansi, nil)
+					}
+					continue
+				}
+				if p.imageRows > 0 && p.indent > 0 {
+					t.pwindow.Move(y+p.imageRows, x+p.indent)
+				}
 			}
 
 			var fillRet tui.FillReturn
@@ -5484,7 +5495,7 @@ Loop:
 				}
 				fillRet = tui.FillContinue
 			}
-			for subIdx, subLine := range subLines {
+			for subIdx, subLine := range t.previewTextLines(p, maxWidth) {
 				// Render wrap sign for continuation sub-lines
 				if subIdx > 0 {
 					if fillRet == tui.FillContinue {
@@ -5895,8 +5906,7 @@ func (t *Terminal) evaluateScrollOffset(result previewResult) (int, bool) {
 				_, headerRows := t.previewHeaderSize(result.lines)
 				base -= (height - headerRows) / denom
 				// The header is fixed only once a body line arrives.
-				n := t.activePreviewOpts.headerLines
-				pendingHeader = len(result.lines) <= n && n < height
+				pendingHeader = len(result.lines) <= t.activePreviewOpts.headerLines
 			}
 			break
 		}

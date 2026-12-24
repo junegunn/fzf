@@ -885,6 +885,19 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], ' 89/200 ' }
   end
 
+  def test_preview_wrap_after_indented_kitty_image
+    assert tmux.resize(width: 80, height: 5)
+    image = '    \033_Ga=p,i=1,q=2\033\134'
+    # Only text on the same line as the image inherits its indentation.
+    preview = %(printf "#{image}LABEL\\n#{image}\\n1234567890\\nAFTER\\n")
+    tmux.send_keys "seq 2 | #{FZF} --preview '#{preview}' --preview-window right,10,wrap,follow,noinfo", :Enter
+    tmux.until do |lines|
+      assert_includes lines[1], '│     LABEL '
+      assert_includes lines[2], '│ 1234567890 '
+      assert_includes lines[3], '│ AFTER '
+    end
+  end
+
   def test_scroll_past_preview_image
     # fzf treats an iTerm image as taking up the entire preview. The first
     # line leaves room only for a wireframe until we scroll down.
@@ -923,6 +936,24 @@ class TestPreview < TestInteractive
     tmux.send_keys :w
     lines = tmux.until { |screen| assert_includes screen.last, 'WRAP' }
     refute_includes lines[1], '/2 '
+  end
+
+  def test_preview_follow_with_kitty_transmission_in_header
+    # The first line transmits a pixel without displaying it.
+    preview = 'printf "\033_Ga=t,f=24,s=1,v=1,q=2;AAAA\033\134\nHEADER\n"; seq 8'
+    tmux.send_keys "seq 2 | #{FZF} --preview '#{preview}' --preview-window 'down,4,~2,follow,noinfo' " \
+                   "--bind 's:change-preview-window(down,2,wrap)'", :Enter
+    tmux.until do |lines|
+      assert_includes lines[-5], ' HEADER '
+      assert_includes lines[-4], ' 6 '
+      assert_includes lines[-2], ' 8 '
+    end
+    # Two header lines still leave one row for the body in a two-row window.
+    tmux.send_keys :s
+    tmux.until do |lines|
+      assert_includes lines[-3], ' HEADER '
+      assert_includes lines[-2], ' 8 '
+    end
   end
 
   def test_preview_follow_with_fixed_header_and_trailing_image
@@ -1519,6 +1550,20 @@ class TestPreview < TestInteractive
     tmux.until do |lines|
       assert_includes lines[1], ' 5/100 '
       assert_includes lines[4], '│ 5 '
+    end
+  end
+
+  def test_preview_fractional_offset_with_streaming_kitty_header
+    preview = 'printf "\033_Ga=t,f=24,s=1,v=1,q=2;AAAA\033\134\nFIRST\nSECOND\n"'
+    tmux.send_keys "seq 2 | #{FZF} --preview '#{preview}; cat #{FIFONAME} >/dev/null; seq 8' " \
+                   "--preview-window 'down,3,~3,+6/1,noinfo'", :Enter
+    tmux.until { |lines| assert_includes lines[-4], ' SECOND ' }
+    File.write(FIFONAME, "\n")
+    # Once the header is fixed, subtract one body row from line 6.
+    tmux.until do |lines|
+      assert_includes lines[-4], ' FIRST '
+      assert_includes lines[-3], ' SECOND '
+      assert_includes lines[-2], ' 2 '
     end
   end
 

@@ -862,6 +862,81 @@ func TestPreviewSixelHeightAfterResize(t *testing.T) {
 	}
 }
 
+func TestPreviewSixelTrailingText(t *testing.T) {
+	const sixel = "\x1bPq#0~~--\x1b\\"
+	for _, tc := range []struct {
+		suffix string
+		rows   int
+	}{
+		{"", 2},
+		{"\x1b[0m", 2},
+		{" \x1b[?25h", 2},
+		{"\x1b[0mcaption", 3},
+	} {
+		window := &previewTextWindow{}
+		term := &Terminal{pwindow: window, tui: &previewTextRenderer{}, theme: tui.EmptyTheme,
+			activePreviewOpts: &previewOpts{}, termSize: tui.TermSize{Lines: 24, PxHeight: 144}}
+		line := sixel + tc.suffix
+		rows, _ := term.previewLineHeight(line)
+		term.renderPreviewText(window.Height(), []string{line}, 0, false)
+		if rows != tc.rows || window.Y() != tc.rows {
+			t.Errorf("suffix %q: measured %d rows, drew %d, want %d", tc.suffix, rows, window.Y(), tc.rows)
+		}
+	}
+}
+
+func TestPreviewIndentedSixelCaption(t *testing.T) {
+	const image = "    \x1bPq#0~~-\x1b\\"
+	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{wrap: true},
+		termSize: tui.TermSize{Lines: 24, PxHeight: 144}}
+	// The four spaces leave 36 columns for the caption. Wrapping it
+	// pushes the last line off the three-row page.
+	for _, word := range []bool{false, true} {
+		term.activePreviewOpts.wrapWord = word
+		for n := 36; n <= 37; n++ {
+			term.previewer.version++
+			term.previewer.lines = []string{image + strings.Repeat("x", n), "after"}
+			if got := term.previewScroll().bottom; got != n-36 {
+				t.Errorf("word=%v, caption=%d: bottom=%d, want %d", word, n, got, n-36)
+			}
+		}
+	}
+}
+
+func TestPreviewSixelCaptionAfterResize(t *testing.T) {
+	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{wrap: true},
+		termSize: tui.TermSize{Columns: 80, Lines: 24, PxWidth: 640, PxHeight: 144}}
+	// The 304-pixel image leaves only two columns for indentation.
+	const image = "    \x1bPq\"1;1;304;6#0~~-\x1b\\"
+	term.previewer.lines = []string{image + strings.Repeat("x", 37), "after"}
+	if got := term.previewScroll().bottom; got != 0 {
+		t.Fatalf("caption should fit with the reduced indent, got bottom=%d", got)
+	}
+	// Wider cells allow the full indent even with the same column count.
+	term.termSize.PxWidth = 800
+	if got := term.previewScroll().bottom; got != 1 {
+		t.Fatalf("caption should wrap with the full indent, got bottom=%d", got)
+	}
+}
+
+func TestPreviewImagesOnSameLine(t *testing.T) {
+	const short = "\x1bPq#0~~-\x1b\\"
+	const tall = "\x1bPq#0~~--\x1b\\"
+	window := &previewTextWindow{}
+	renderer := &previewTextRenderer{}
+	term := &Terminal{pwindow: window, tui: renderer, theme: tui.EmptyTheme,
+		activePreviewOpts: &previewOpts{}, termSize: tui.TermSize{Lines: 24, PxHeight: 144}}
+	// All three images start on the same row. Text follows the tallest.
+	term.previewer.lines = []string{short + tall + short, "after"}
+	if got := term.previewScroll().bottom; got != 0 {
+		t.Errorf("last page should include the images, got bottom=%d", got)
+	}
+	term.renderPreviewText(window.Height(), term.previewer.lines[:1], 0, false)
+	if window.Y() != 2 || len(renderer.sequences) != 3 {
+		t.Errorf("expected three images covering two rows, got %d images and %d rows", len(renderer.sequences), window.Y())
+	}
+}
+
 func TestIsImagePassThrough(t *testing.T) {
 	for _, tc := range []struct {
 		given string
@@ -1068,34 +1143,40 @@ func readFile(path string) ([]byte, error) {
 }
 
 func TestWordWrapAnsiLine(t *testing.T) {
-	term := &Terminal{}
+	term := &Terminal{previewWrapSignWidth: 2}
 
 	// Simple wrapping
-	result := term.wordWrapAnsiLine("hello world", 7, 2)
+	result := term.wordWrapAnsiLine("hello world", 7, 0)
 	if len(result) != 2 || result[0] != "hello" || result[1] != "world" {
 		t.Errorf("Simple: %q", result)
 	}
 
+	// The caption fits only without the image's indentation.
+	result = term.wordWrapAnsiLine("hello world", 11, 1)
+	if len(result) != 2 || result[0] != "hello" || result[1] != "world" {
+		t.Errorf("Indented: %q", result)
+	}
+
 	// No wrapping needed
-	result = term.wordWrapAnsiLine("hello", 10, 2)
+	result = term.wordWrapAnsiLine("hello", 10, 0)
 	if len(result) != 1 || result[0] != "hello" {
 		t.Errorf("No wrap: %q", result)
 	}
 
 	// ANSI codes preserved across split
-	result = term.wordWrapAnsiLine("\x1b[31mhello \x1b[32mworld", 8, 2)
+	result = term.wordWrapAnsiLine("\x1b[31mhello \x1b[32mworld", 8, 0)
 	if len(result) != 2 || result[0] != "\x1b[31mhello" || result[1] != "\x1b[32mworld" {
 		t.Errorf("ANSI: %q", result)
 	}
 
 	// Long word (no space) - no break, let character wrapping handle it
-	result = term.wordWrapAnsiLine("abcdefghij", 5, 2)
+	result = term.wordWrapAnsiLine("abcdefghij", 5, 0)
 	if len(result) != 1 || result[0] != "abcdefghij" {
 		t.Errorf("Long word: %q", result)
 	}
 
 	// Multiple words with continuation wrapSignWidth
-	result = term.wordWrapAnsiLine("aa bb cc dd", 5, 2)
+	result = term.wordWrapAnsiLine("aa bb cc dd", 5, 0)
 	// max=5 for first line, max=3 for continuations (5-2)
 	// "aa bb" (5 wide), split at second space -> "aa bb" | "cc" | "dd"
 	if len(result) != 3 || result[0] != "aa bb" || result[1] != "cc" || result[2] != "dd" {
@@ -1103,13 +1184,13 @@ func TestWordWrapAnsiLine(t *testing.T) {
 	}
 
 	// Empty string
-	result = term.wordWrapAnsiLine("", 10, 2)
+	result = term.wordWrapAnsiLine("", 10, 0)
 	if len(result) != 1 || result[0] != "" {
 		t.Errorf("Empty: %q", result)
 	}
 
 	// OSC 8 hyperlink preserved
-	result = term.wordWrapAnsiLine("\x1b]8;;http://example.com\x1b\\click here\x1b]8;;\x1b\\", 8, 2)
+	result = term.wordWrapAnsiLine("\x1b]8;;http://example.com\x1b\\click here\x1b]8;;\x1b\\", 8, 0)
 	if len(result) != 2 {
 		t.Errorf("Hyperlink split count: %d, %q", len(result), result)
 	}
@@ -1118,19 +1199,19 @@ func TestWordWrapAnsiLine(t *testing.T) {
 	term.tabstop = 8
 	// "\thi there" - tab at column 0 expands to 8, total "hi" starts at 8
 	// maxWidth=15: "\thi" = 10 wide, "there" = 5 wide, total 16 > 15, wrap at space
-	result = term.wordWrapAnsiLine("\thi there", 15, 2)
+	result = term.wordWrapAnsiLine("\thi there", 15, 0)
 	if len(result) != 2 || result[0] != "\thi" || result[1] != "there" {
 		t.Errorf("Tab: %q", result)
 	}
 
 	// Tab as word boundary: "hello"(5) + tab(3→col8) + "world"(5) = 13 total
 	// maxWidth=13: fits without wrapping
-	result = term.wordWrapAnsiLine("hello\tworld", 13, 2)
+	result = term.wordWrapAnsiLine("hello\tworld", 13, 0)
 	if len(result) != 1 || result[0] != "hello\tworld" {
 		t.Errorf("Tab no wrap: %q", result)
 	}
 	// maxWidth=12: 13 > 12, wraps at tab
-	result = term.wordWrapAnsiLine("hello\tworld", 12, 2)
+	result = term.wordWrapAnsiLine("hello\tworld", 12, 0)
 	if len(result) != 2 || result[0] != "hello" || result[1] != "world" {
 		t.Errorf("Tab wrap: %q", result)
 	}
