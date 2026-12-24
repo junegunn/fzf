@@ -434,6 +434,24 @@ func TestToggle(t *testing.T) {
 	}
 }
 
+func TestPreviewActionOrderAroundWait(t *testing.T) {
+	opts := optsFor("--bind=a:preview(echo a)+hide-preview+wait+down+show-preview+change-preview-window(up)+wait+up+toggle-preview")
+	actions := opts.Keymap[tui.Key('a')]
+	want := []actionType{
+		actHidePreview, actPreview, actWait,
+		actShowPreview, actChangePreviewWindow, actDown, actWait,
+		actTogglePreview, actUp,
+	}
+	if len(actions) != len(want) {
+		t.Fatalf("got %d actions, want %d", len(actions), len(want))
+	}
+	for i, act := range actions {
+		if act.t != want[i] {
+			t.Errorf("action %d: got %s, want %s", i, act.t, want[i])
+		}
+	}
+}
+
 func TestPreviewOpts(t *testing.T) {
 	opts := optsFor()
 	if !(opts.Preview.command == "" &&

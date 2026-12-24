@@ -2136,6 +2136,52 @@ class TestPreview < TestInteractive
     end
   end
 
+  def test_hide_preview_after_wait_switches_layout
+    assert tmux.resize(width: 80, height: 8)
+    tmux.send_keys ": | #{FZF} --sync --preview 'echo PREVIEW' --preview-window 'up,99%,<6(right,50%)' " \
+                   "--bind 'space:reload-sync(seq 1)+wait+hide-preview'", :Enter
+    tmux.until { |lines| assert_match(/^│ PREVIEW/, lines[1]) }
+    # The first result leaves only five rows above the list. Hide the
+    # newly selected right preview before drawing the result.
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert_equal '> 1', lines[-3]
+      refute lines.any_include?('PREVIEW')
+    end
+  end
+
+  def test_show_preview_on_one_after_layout_switch
+    assert tmux.resize(width: 80, height: 8)
+    tmux.send_keys ": | #{FZF} --sync --preview 'echo PREVIEW' --preview-window 'up,99%,<6(right,50%,hidden)' " \
+                   "--bind 'space:reload-sync(seq 1),one:show-preview'", :Enter
+    tmux.until { |lines| assert_match(/^│ PREVIEW/, lines[1]) }
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert_match(/^ +│ PREVIEW/, lines[1])
+    end
+  end
+
+  def test_refresh_preview_after_wait_and_on_zero
+    assert tmux.resize(width: 80, height: 8)
+    tmux.send_keys "seq 3 | #{FZF} --sync --header-lines 3 --preview 'echo lines=$FZF_PREVIEW_LINES' " \
+                   "--preview-window 'up,50%,<4(right,50%)' " \
+                   "--bind 'a:reload-sync(seq 4)+wait+refresh-preview,b:reload-sync(seq 3),zero:refresh-preview'", :Enter
+    check_empty = proc do |lines|
+      assert_equal 0, lines.match_count
+      assert_includes lines[1], '│ lines=6'
+    end
+    tmux.until(&check_empty)
+    tmux.send_keys :a
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert_match(/^│ lines=2/, lines[1])
+    end
+    tmux.send_keys :b
+    tmux.until(&check_empty)
+  end
+
   def test_hidden_vertical_preview_with_embedded_header_and_footer
     assert tmux.resize(width: 80, height: 24)
     tmux.send_keys "seq 100 | #{FZF} --header-lines 19 --footer \"$(seq 4)\" " \

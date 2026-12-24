@@ -2430,6 +2430,12 @@ func (t *Terminal) inputHeight(active *previewOpts) int {
 	return height
 }
 
+// Reserve a result until the input ends with just headers. Filtering
+// to zero matches shouldn't change the layout.
+func (t *Terminal) needsListRow() bool {
+	return t.reading || t.count > 0
+}
+
 func (t *Terminal) computePreviewSize(opts *previewOpts, size sizeSpec, layout layoutSize) (int, int) {
 	if opts.aboveOrBelow() {
 		return calculateSize(layout.height, size, layout.minListHeight, layout.minPreviewHeight), layout.minPreviewHeight
@@ -2527,10 +2533,8 @@ func (t *Terminal) fitLayout(screenWidth, screenHeight int, preview *previewOpts
 		}
 	}
 
-	// Reserve a result until the input ends with just headers. Filtering
-	// to zero matches shouldn't change the layout.
 	listHeight := inputHeight + borderLines(t.listBorderShape)
-	if t.reading || t.count > 0 {
+	if t.needsListRow() {
 		listHeight++
 	}
 	// Only shrink the margins and preview for an embedded header if it
@@ -2862,7 +2866,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 		shrink = inputBorderHeight
 	}
 
-	t.listRowReserved = t.reading || t.count > 0
+	t.listRowReserved = t.needsListRow()
 	availableLines := height - layout.minListHeight - layout.minPreviewHeight
 
 	// Slices are ordered outer-to-inner: index 0 touches wborder's edge.
@@ -7100,7 +7104,7 @@ func (t *Terminal) Loop() error {
 						// The initial layout can precede EOF. Reloading can also
 						// change whether the input has a row after the headers,
 						// which can change the preview layout and margins.
-						if t.listRowReserved != (t.reading || t.count > 0) {
+						if t.listRowReserved != t.needsListRow() {
 							t.printAll(false)
 						} else {
 							t.printList()
@@ -9113,6 +9117,11 @@ func (t *Terminal) Loop() error {
 				t.wait.refresh = false
 			}
 			return len(pending) == 0 || doActions(pending)
+		}
+		// Actions after wait and result events run before reqList. Adding or
+		// removing the first result can change the active preview layout.
+		if t.pendingReqList && !t.listHeld() && t.listRowReserved != t.needsListRow() {
+			updateLayout()
 		}
 		// Execute pending actions if wait just unblocked. Capture the jump
 		// state first so that a pending 'jump' action isn't cancelled right

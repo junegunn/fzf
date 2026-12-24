@@ -3823,29 +3823,21 @@ func postProcessOptions(opts *Options) error {
 	// Extend the default key map
 	keymap := defaultKeymap()
 	for key, actions := range opts.Keymap {
-		reordered := []*action{}
-		for _, act := range actions {
+		// Apply preview window changes before running preview commands,
+		// preserving their relative order on each side of a wait.
+		front := 0
+		for i, act := range actions {
 			switch act.t {
 			case actToggleSort:
 				// To display "+S"/"-S" on info line
 				opts.ToggleSort = true
+			case actWait:
+				front = i + 1
 			case actTogglePreview, actShowPreview, actHidePreview, actChangePreviewWindow:
-				reordered = append(reordered, act)
+				copy(actions[front+1:i+1], actions[front:i])
+				actions[front] = act
+				front++
 			}
-		}
-
-		// Re-organize actions so that we put actions that change the preview window first in the list.
-		//  *  change-preview-window(up,+10)+preview(sleep 3; cat {})+change-preview-window(up,+20)
-		//  -> change-preview-window(up,+10)+change-preview-window(up,+20)+preview(sleep 3; cat {})
-		if len(reordered) > 0 {
-			for _, act := range actions {
-				switch act.t {
-				case actTogglePreview, actShowPreview, actHidePreview, actChangePreviewWindow:
-				default:
-					reordered = append(reordered, act)
-				}
-			}
-			actions = reordered
 		}
 		keymap[key] = actions
 	}
