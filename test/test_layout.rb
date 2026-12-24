@@ -1044,7 +1044,7 @@ class TestLayout < TestInteractive
   end
 
   def test_adaptive_height_with_inline_sections
-    tmux.send_keys %(seq 10 | #{FZF} --height=~100% --list-border --header-lines=1 --header-lines-border=inline), :Enter
+    tmux.send_keys %(seq 10 | #{FZF} --height=~100% --list-border=rounded --header-lines=1 --header-lines-border=inline), :Enter
     block = <<~BLOCK
       ╭──────
       │   10
@@ -1805,6 +1805,8 @@ class TestLayout < TestInteractive
       # `tmux new-window` and `tmux kill-window` calls on the tmux server.
       workers = 10
       tmuxes = Array.new(workers) { Tmux.new }
+      # Keep two results visible even with all borders and a half-height preview.
+      tmuxes.each { |worker| assert worker.resize(width: 80, height: 50) }
       failures = []
       mutex = Mutex.new
       queue = Queue.new
