@@ -10,6 +10,12 @@ CHANGELOG
       fzf --preview 'chafa --view-size ${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES} --align hcenter {}'
       ```
 - Fixed the preview window showing a scroll indicator after a full-height image when only blank lines or escape sequences follow it (e.g. `chafa -f iterm`)
+- Preview window fixes
+    - Dragging the preview border no longer triggers an alternative `--preview-window` layout
+    - Large previews above or below the list no longer overlap inline headers and footers
+    - `change-preview-window` now shows the current item when revealing a hidden preview and honors the initial scroll offset when opening a zero-sized preview
+    - `--preview-window follow` and `preview-bottom` now show the last line even when preview text or fixed headers wrap
+    - Fixed a crash with `--preview-window cycle` when the fixed header and preview output had the same number of lines
 - `wait` now groups list and preview updates for actions before and after it (#4989)
     - e.g. `seq 100 | fzf --bind 'space:reload-sync(seq 10000)+change-query(99)+wait+first'` shows the output of `seq 10000` filtered by `99`, with the cursor on the first match, in a single update
     - Previously, the current list filtered by `99` was shown while the command was running, and the preview command was triggered for it
