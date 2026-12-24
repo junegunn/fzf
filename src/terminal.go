@@ -619,7 +619,6 @@ const (
 	actDeleteChar
 	actDeleteCharEof
 	actEndOfLine
-	actFatal
 	actForwardChar
 	actForwardWord
 	actForwardSubWord
@@ -882,7 +881,6 @@ func defaultKeymap() map[tui.Event][]*action {
 		keymap[e] = toActions(a)
 	}
 
-	add(tui.Fatal, actFatal)
 	add(tui.Invalid, actInvalid)
 	add(tui.BracketedPasteBegin, actBracketedPasteBegin)
 	add(tui.BracketedPasteEnd, actBracketedPasteEnd)
@@ -7429,6 +7427,12 @@ func (t *Terminal) Loop() error {
 		callbacks := []versionedCallback{}
 		select {
 		case event = <-t.keyChan:
+			// Leave cleanup to the render loop even if wait, tracking or
+			// jump mode would otherwise swallow the event.
+			if event.Type == tui.Fatal {
+				t.reqBox.Set(reqFatal, nil)
+				return nil
+			}
 			needBarrier = true
 		case event = <-t.timerChan:
 		case event = <-t.eventChan:
@@ -8072,8 +8076,6 @@ func (t *Terminal) Loop() error {
 					t.input = append([]rune{}, current.text.ToRunes()...)
 					t.cx = len(t.input)
 				}
-			case actFatal:
-				req(reqFatal)
 			case actAbort:
 				req(reqQuit)
 			case actDeleteChar:

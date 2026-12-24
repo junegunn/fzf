@@ -172,27 +172,30 @@ func TestLateKeyAfterUnfinishedSequence(t *testing.T) {
 	t.Error("the late key was dropped")
 }
 
-// A read error during the second-chance read must end fzf cleanly, not panic.
+// On hangup the render loop may already be restoring the terminal.
+func TestGetCharReadError(t *testing.T) {
+	r, written := replyingTerminal(t, "")
+	r.origState = &term.State{}
+	r.ttyin.Close()
+	expectEvents(t, r, []Event{{Type: Fatal}})
+	if output := written(); output != "" {
+		t.Errorf("input reader wrote to the terminal: %q", output)
+	}
+}
+
+// Deliver the last key before EOF, then report the error when trying to
+// finish the escape sequence.
 func TestSecondChanceReadError(t *testing.T) {
 	inR, inW, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { inR.Close() })
-	inW.WriteString("\x1b[12")
-	go func() {
-		time.Sleep(2 * defaultEscDelay * time.Millisecond)
-		inW.Close()
-	}()
+	inW.WriteString("x\x1b[12")
+	inW.Close()
 
-	out, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &LightRenderer{ttyin: inR, ttyout: out, escDelay: defaultEscDelay, origState: &term.State{}}
-	if ev := r.GetChar(false); ev.Type != Fatal {
-		t.Errorf("got %s, want Fatal", ev.Type.String())
-	}
+	r := &LightRenderer{ttyin: inR, escDelay: defaultEscDelay}
+	expectEvents(t, r, []Event{{Type: Rune, Char: 'x'}, {Type: Fatal}})
 }
 
 // keepCallingFd calls f.Fd() in a loop, as the render loop does on every

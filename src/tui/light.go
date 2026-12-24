@@ -565,7 +565,6 @@ func (r *LightRenderer) getBytesInternal(cancellable bool, buffer []byte, nonblo
 		return buffer, getCharCancelled, nil
 	}
 	if !nonblock && !result.ok() {
-		r.Close()
 		return nil, getCharError, errors.New("failed to read " + DefaultTtyDevice)
 	}
 
@@ -604,10 +603,7 @@ func (r *LightRenderer) getBytesInternal(cancellable bool, buffer []byte, nonblo
 		}
 		pc = c
 
-		// This should never happen under normal conditions,
-		// so terminate fzf immediately.
 		if len(buffer) > maxInputBuffer {
-			r.Close()
 			return nil, getCharError, fmt.Errorf("input buffer overflow (%d): %v", len(buffer), buffer)
 		}
 	}

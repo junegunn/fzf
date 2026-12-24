@@ -315,8 +315,8 @@ func (r *LightRenderer) getch(cancellable bool, nonblock bool) (int, getCharResu
 			return 0, getCharError
 		}
 		b := make([]byte, 1)
-		_, err := util.Read(fd, b)
-		if err != nil {
+		n, err := util.Read(fd, b)
+		if err != nil || n == 0 {
 			return 0, getCharError
 		}
 		return int(b[0]), getCharSuccess
