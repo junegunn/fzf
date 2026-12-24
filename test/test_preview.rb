@@ -2376,6 +2376,21 @@ class TestPreview < TestInteractive
     tmux.until(&check_down)
   end
 
+  def test_adaptive_height_preserves_output_when_preview_moves_down
+    assert tmux.resize(width: 80, height: 24)
+    # Start at the bottom. Leave enough right margin to avoid reflow on resize.
+    tmux.send_keys "seq 48; seq 5 | #{FZF} --height '~14' --margin 0,4 --preview 'echo P-{}' " \
+                   "--preview-window 'right,40%,<28(down,50%)'", :Enter
+    tmux.until do |lines|
+      assert_equal '48', lines[-8]
+      assert_includes lines[-6], 'P-1'
+    end
+    assert tmux.resize(width: 77)
+    tmux.until { |lines| assert_includes lines[-8], '>' }
+    tmux.send_keys 'C-c'
+    tmux.until { |lines| assert_equal '48', lines.last }
+  end
+
   def test_adaptive_height_with_preview_borders_and_padding
     tmux.send_keys "seq 5 | #{FZF} --height '~12' --style full --padding 2 " \
                    "--preview 'echo P-{} lines=$FZF_LINES' --preview-window down", :Enter

@@ -301,7 +301,9 @@ func (r *LightRenderer) Init() error {
 	y, x, pasteWasSet := r.queryStartup()
 	r.pasteWasSet = pasteWasSet
 
-	if !r.fullscreen {
+	if r.fullscreen {
+		r.csi("H")
+	} else {
 		r.mouse.Store(r.mouse.Load() && y >= 0)
 		// When --no-clear is used for repetitive relaunching, there is a small
 		// time frame between fzf processes where the user keystrokes are not
@@ -317,21 +319,11 @@ func (r *LightRenderer) Init() error {
 		if r.clearOnExit {
 			r.csi("J")
 		}
-		for i := 1; i < r.MaxY(); i++ {
-			r.makeSpace()
-		}
+		r.reserveHeight()
 	}
 
 	r.enableModes()
-	// CSI 0 A means one row up, not zero rows.
-	if height := r.MaxY(); height > 1 {
-		r.csi(fmt.Sprintf("%dA", height-1))
-	}
-	r.csi("G")
 	r.csi("K")
-	if !r.clearOnExit && !r.fullscreen {
-		r.stderr("\x1b7") // DECSC: save cursor position
-	}
 	if !r.fullscreen && r.mouse.Load() {
 		r.yoffset, _ = r.findOffset()
 		r.offsetSize = r.rawSize()
@@ -382,6 +374,19 @@ func (r *LightRenderer) Zoom(zoom bool) {
 func (r *LightRenderer) makeSpace() {
 	r.stderr("\n")
 	r.csi("G")
+}
+
+// Starting at the origin, make room for the entire --height area. Unlike
+// cursor-down, line feeds scroll the terminal when we reach the bottom.
+func (r *LightRenderer) reserveHeight() {
+	if height := r.MaxY(); height > 1 {
+		r.stderr(strings.Repeat("\n", height-1))
+		r.csi(fmt.Sprintf("%dA", height-1))
+	}
+	r.csi("G")
+	if !r.clearOnExit {
+		r.stderr("\x1b7") // DECSC: save the possibly shifted origin
+	}
 }
 
 func (r *LightRenderer) move(y int, x int) {
@@ -1514,6 +1519,11 @@ func (r *LightRenderer) RefreshWindows(windows []Window) {
 
 func (r *LightRenderer) Refresh() {
 	r.updateTerminalSize()
+	if !r.fullscreen && !r.zoomed {
+		// A narrower terminal can move the preview below the list and
+		// increase the adaptive height even if the row count is unchanged.
+		r.reserveHeight()
+	}
 	if !r.fullscreen && r.mouse.Load() {
 		// Called on resize, among other full redraws. Resize notifications
 		// can be coalesced, so the size may be back to what it was while the
