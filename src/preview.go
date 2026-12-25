@@ -2,8 +2,8 @@ package fzf
 
 import (
 	"bufio"
-	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/junegunn/fzf/src/tui"
@@ -59,8 +59,9 @@ type previewPane struct {
 	border        tui.Window
 	requests      *util.EventBox
 	cancel        chan struct{}
-	killChan      chan struct{}
-	killedChan    chan struct{}
+
+	cmdMutex sync.Mutex
+	running  runningCmd
 }
 
 // The accepted preview output and the user's scroll position.
@@ -136,15 +137,11 @@ func (pane *previewPane) init(t *Terminal, opts previewOpts, label labelOpts, bo
 	pane.activeOpts = &pane.opts
 	pane.labelOpts = label
 	pane.requests = box
-	if box != nil {
-		pane.killChan = make(chan struct{})
-		pane.killedChan = make(chan struct{})
-	}
 }
 
 // Run one command at a time, coalescing requests while the previous
 // process is being cancelled.
-func (pane *previewPane) run(ctx context.Context) {
+func (pane *previewPane) run() {
 	t := pane.term
 	var version int64
 	for {
@@ -173,6 +170,13 @@ func (pane *previewPane) run(ctx context.Context) {
 		version++
 		// Clear the output if there is no match.
 		if request.list[0] != nil {
+			// Serialize file creation and process startup with shutdown. A
+			// request can already have left the queue when fzf quits.
+			pane.cmdMutex.Lock()
+			if pane.requests.Peek(reqQuit) {
+				pane.cmdMutex.Unlock()
+				return
+			}
 			// Not t.replacePlaceholder, which reads fields the main loop writes
 			command, tempFiles := replacePlaceholder(replacePlaceholderParams{
 				template:   request.template,
@@ -188,13 +192,21 @@ func (pane *previewPane) run(ctx context.Context) {
 			cmd := t.executor.ExecCommand(command, true)
 			cmd.Env = request.env
 
-			out, _ := cmd.StdoutPipe()
-			cmd.Stderr = cmd.Stdout
-			reader := bufio.NewReader(out)
-			eofChan := make(chan bool)
-			finishChan := make(chan bool, 1)
-			err := cmd.Start()
+			out, err := cmd.StdoutPipe()
 			if err == nil {
+				cmd.Stderr = cmd.Stdout
+				err = cmd.Start()
+			}
+			if err != nil {
+				removeFiles(tempFiles)
+			} else {
+				pane.running = runningCmd{cmd, tempFiles}
+			}
+			pane.cmdMutex.Unlock()
+			if err == nil {
+				reader := bufio.NewReader(out)
+				eofChan := make(chan bool)
+				finishChan := make(chan bool, 1)
 				reapChan := make(chan bool)
 				lineChan := make(chan eachLine)
 				// Goroutine 1 reads process output
@@ -269,27 +281,20 @@ func (pane *previewPane) run(ctx context.Context) {
 				Loop:
 					for {
 						select {
-						case <-ctx.Done():
-							util.KillCommand(cmd)
-							break Loop
 						case <-timer.C:
 							send(pane.delayedEvent, previewResult{version: version})
-						case <-pane.killChan:
-							util.KillCommand(cmd)
-							pane.killedChan <- struct{}{}
-							break Loop
 						case <-canceled:
 							// Give a command without visible output a chance
 							// to finish, but remain interruptible on exit.
 							if rendered.Get() {
-								util.KillCommand(cmd)
+								pane.killCommand()
 								break Loop
 							}
 							timer.Stop()
 							canceled = nil
 							grace = time.After(previewCancelWait)
 						case <-grace:
-							util.KillCommand(cmd)
+							pane.killCommand()
 							break Loop
 						case <-finishChan:
 							break Loop
@@ -299,8 +304,9 @@ func (pane *previewPane) run(ctx context.Context) {
 					reapChan <- true
 				}(commandVersion)
 
-				<-eofChan          // Goroutine 1 finished
-				cmd.Wait()         // NOTE: We should not call Wait before EOF
+				<-eofChan  // Goroutine 1 finished
+				cmd.Wait() // NOTE: We should not call Wait before EOF
+				pane.finishCommand()
 				finishChan <- true // Tell Goroutine 3 to stop
 				<-reapChan         // Goroutine 2 and 3 finished
 				<-reapChan
@@ -308,18 +314,36 @@ func (pane *previewPane) run(ctx context.Context) {
 				// Failed to start the command. Report the error immediately.
 				send(pane.displayEvent, previewResult{version: version, lines: []string{err.Error()}})
 			}
-			removeFiles(tempFiles)
 		} else {
 			send(pane.displayEvent, previewResult{version: version})
 		}
 	}
 }
 
-func (pane *previewPane) killPreview() {
-	select {
-	case pane.killChan <- struct{}{}:
-		<-pane.killedChan
-	default:
+// Cancellation can be asynchronous. Keep the files until cmd.Wait returns.
+func (pane *previewPane) killCommand() {
+	pane.cmdMutex.Lock()
+	defer pane.cmdMutex.Unlock()
+	if pane.running.cmd != nil {
+		util.KillCommand(pane.running.cmd)
+		pane.running.cmd = nil
+	}
+}
+
+func (pane *previewPane) finishCommand() {
+	pane.cmdMutex.Lock()
+	defer pane.cmdMutex.Unlock()
+	removeFiles(pane.running.tempFiles)
+	pane.running = runningCmd{}
+}
+
+func (pane *previewPane) stop() {
+	if pane.hasPreviewer() {
+		// A child may keep the output pipe open. Clean up synchronously
+		// on exit without waiting for the reader to reach EOF.
+		pane.requests.Set(reqQuit, nil)
+		pane.killCommand()
+		pane.finishCommand()
 	}
 }
 

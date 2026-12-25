@@ -944,6 +944,29 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], ' foo barbar foobarfoo0101 ' }
   end
 
+  def test_preview_file_cleanup_on_exit
+    Dir.mktmpdir do |dir|
+      tmux.send_keys "seq 5 | TMPDIR=#{dir.shellescape} #{FZF} --sync " \
+                     "--preview 'cat {f}; echo FIRST-{}; sleep 10' --preview2 'cat {+f}; echo SECOND-{}; sleep 10'; echo DONE", :Enter
+      tmux.until do |lines|
+        assert_equal 5, lines.match_count
+        assert lines.any_include?('FIRST-1')
+        assert lines.any_include?('SECOND-1')
+      end
+      files = Dir.glob(File.join(dir, 'fzf-temp-*'))
+      assert_equal 2, files.length
+      tmux.send_keys :Up
+      tmux.until do |lines|
+        assert lines.any_include?('FIRST-2')
+        assert lines.any_include?('SECOND-2')
+      end
+      files.each { |file| refute_path_exists file }
+      tmux.send_keys :Enter
+      tmux.until { |lines| assert_includes lines, 'DONE' }
+      assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
+    end
+  end
+
   def test_preview_file_cleanup_on_start_failure
     Dir.mktmpdir do |dir|
       assert tmux.resize(width: 80, height: 24)

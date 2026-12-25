@@ -5965,6 +5965,10 @@ func replacePlaceholder(params replacePlaceholderParams) (string, []string) {
 }
 
 func (t *Terminal) closeTui() {
+	// Also stop previews before become replaces the current process.
+	for _, pane := range t.previews {
+		pane.stop()
+	}
 	if t.zoomed && !t.cleanExit {
 		// Leave the final screen in the original area
 		t.zoomed = false
@@ -6709,11 +6713,6 @@ func (t *Terminal) Loop() error {
 		running := true
 		code := ExitError
 		exit := func(getCode func() int) {
-			for _, pane := range t.previews {
-				if pane.hasPreviewer() {
-					pane.requests.Set(reqQuit, nil)
-				}
-			}
 			if t.listener != nil {
 				t.listener.Close()
 			}
@@ -6823,7 +6822,7 @@ func (t *Terminal) Loop() error {
 							t.suppress = false
 							for _, pane := range t.previews {
 								if pane.hasPreviewer() {
-									go pane.run(ctx)
+									go pane.run()
 								}
 							}
 						}
@@ -6925,9 +6924,6 @@ func (t *Terminal) Loop() error {
 		}
 
 		t.running.Set(false)
-		for _, pane := range t.previews {
-			pane.killPreview()
-		}
 		cancel()
 		t.eventBox.Set(EvtQuit, quitSignal{code, nil})
 	}()
