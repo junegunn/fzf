@@ -12,7 +12,8 @@ CHANGELOG
     - Preview actions have secondary counterparts, such as `toggle-preview2`, `refresh-preview2`, and `preview2-down`.
     - `--scrollbar` accepts an optional third character for the secondary preview.
 - Added `restore-excluded` to restore all items excluded by `exclude` or `exclude-multi`
-    - In Bash and Fish, press `CTRL-Z` during `CTRL-R` to undo all pending `SHIFT-DELETE` deletions
+    - In Bash 4+ and Fish, press `CTRL-Z` during `CTRL-R` to undo all pending `SHIFT-DELETE` deletions
+- [bash] Disabled history deletion on Bash 3, where `SHIFT-DELETE` could remove the wrong command from the history file
 - Exported the current footer label to child processes as `FZF_FOOTER_LABEL` (#4787)
 - Fixed spaces before an image in the preview window being ignored, e.g. with `chafa --align hcenter` (#4984)
     - The image is moved left if needed, so that it stays inside the preview window

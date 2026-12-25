@@ -863,6 +863,8 @@ end
 
 module HistoryDeletionTest
   def test_ctrl_r_delete
+    skip('history deletion requires Bash 4+') if shell == :bash && `bash --version`[/(?<= version )\d+/].to_i < 4
+
     tmux.prepare
     tmux.send_keys 'echo to-keep', :Enter
     tmux.prepare
@@ -942,6 +944,48 @@ class TestBash < TestBase
     tmux.prepare
     tmux.send_keys "FZF_TMUX=1 #{Shell.bash}", :Enter
     tmux.prepare
+  end
+
+  def test_ctrl_r_multi_selection_awk
+    # Force the fallback without changing PATH for fzf or the shell.
+    tmux.send_keys 'command() { [[ "$*" != "-v perl" ]] && builtin command "$@"; }', :Enter
+    tmux.send_keys 'shopt -s cmdhist lithist', :Enter
+    tmux.send_keys 'echo pick-first', :Enter
+    # A continuation that looks like a history number must survive.
+    tmux.send_keys 'echo "pick-second', :Enter, '12', 'C-v', :Tab, 'third"', :Enter, ':', :Enter
+    tmux.prepare
+    tmux.send_keys 'C-r'
+    tmux.until { |lines| assert_operator lines.match_count, :>, 0 }
+    tmux.send_keys 'pick-'
+    tmux.until { |lines| assert_equal 2, lines.match_count }
+    tmux.send_keys :BTab, :BTab
+    tmux.until { |lines| assert_equal 2, lines.select_count }
+    tmux.send_keys :Enter
+    # The Bash 3 Readline macro joins the commands with a space.
+    tmux.until { |lines| assert_match(/echo "pick-second\s+12\s+third"\s+echo pick-first/, lines.join(' ')) }
+  end
+
+  def test_ctrl_r_history_file
+    # On macOS, /bin/bash exercises the legacy Readline macro even if a
+    # newer Bash is first on PATH.
+    bash = File.executable?('/bin/bash') ? '/bin/bash' : 'bash'
+    legacy = `#{bash} --version`[/(?<= version )\d+/].to_i < 4
+    entries = %w[first middle last].map { |name| "echo history-#{name}" }
+    File.write(tempname, entries.join("\n") + "\n")
+    tmux.send_keys "HISTFILE=#{tempname.shellescape} #{bash} --noprofile --norc -i", :Enter
+    tmux.send_keys "PS1=; shopt -s histappend; source #{BASE}/shell/key-bindings.bash; echo READY", :Enter
+    tmux.until { |lines| assert_equal 'READY', lines.last }
+    tmux.send_keys 'C-r'
+    tmux.until { |lines| assert_operator lines.match_count, :>, 0 }
+    tmux.send_keys 'history-middle'
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert_match(/\b2\s+echo history-middle$/, lines[-3])
+    end
+    tmux.send_keys 'S-Delete', :Escape
+    tmux.prepare
+    expected = legacy ? entries : entries.values_at(0, 2)
+    assert_equal expected, File.readlines(tempname, chomp: true).grep(/^echo history-/)
   end
 
   def test_dynamic_completion_loader

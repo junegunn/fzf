@@ -91,63 +91,64 @@ __fzf_history_delete() {
 }
 
 __fzf_history_fzf() {
-  local file binds
-  builtin printf -v file %q "$1"
-  builtin printf -v binds ' --bind=%q' \
-    "shift-delete:execute-silent(cat {+f1} >> $file)+exclude-multi" \
-    "ctrl-z:transform(true > $file && echo restore-excluded)"
-  FZF_DEFAULT_OPTS=$(__fzf_defaults "" "-n2..,.. --scheme=history --bind=ctrl-r:toggle-sort,alt-r:toggle-raw --wrap-sign '"$'\t'"↳ ' --highlight-line $binds --multi ${FZF_CTRL_R_OPTS-} --read0") \
-  FZF_DEFAULT_OPTS_FILE='' $(__fzfcmd) --query "$READLINE_LINE"
+  FZF_DEFAULT_OPTS=$(__fzf_defaults "" "-n2..,.. --scheme=history --bind=ctrl-r:toggle-sort,alt-r:toggle-raw --wrap-sign '"$'\t'"↳ ' --highlight-line $1 --multi ${FZF_CTRL_R_OPTS-} --read0") \
+  FZF_DEFAULT_OPTS_FILE='' $(__fzfcmd) --query "${READLINE_LINE-}"
 }
 
-if command -v perl > /dev/null; then
-  __fzf_history__() {
-    local output script deletefile
-    deletefile=$(mktemp)
+__fzf_history__() {
+  local output script last_hist=0 file deletefile= binds=
+  if [[ $(HISTTIMEFORMAT='' builtin history 1) =~ ^[[:space:]]*([0-9]+) ]]; then
+    last_hist=${BASH_REMATCH[1]}
+  fi
+
+  if ((BASH_VERSINFO[0] < 4)); then
+    # The Readline macro runs in a subshell, where fc omits the newest
+    # entry and history -d cannot update the parent shell's history.
+    last_hist=$((last_hist - 1))
+  elif ((last_hist > 0)) && deletefile=$(mktemp); then
+    builtin printf -v file %q "$deletefile"
+    builtin printf -v binds ' --bind=%q' \
+      "shift-delete:execute-silent(cat {+f1} >> $file)+exclude-multi" \
+      "ctrl-z:transform(true > $file && echo restore-excluded)"
+  fi
+
+  if command -v perl > /dev/null; then
     script='BEGIN { getc; $/ = "\n\t"; $HISTCOUNT = $ENV{last_hist} + 1 } s/^[ *]//; s/\n\z//; s/\n/\n\t/gm; print $HISTCOUNT - $. . "\t$_" if !$seen{$_}++'
     output=$(
       set +o pipefail
       builtin fc -lnr -2147483648 |
-        last_hist=$(HISTTIMEFORMAT='' builtin history 1) command perl -n -l0 -e "$script" |
-        __fzf_history_fzf "$deletefile"
+        last_hist=$last_hist command perl -n -l0 -e "$script" |
+        __fzf_history_fzf "$binds"
     )
-    __fzf_history_delete "$deletefile"
-    command rm -f "$deletefile"
-    [[ -n $output ]] || return
-    READLINE_LINE=$(command perl -pe 's/^\d*\t//' <<< "$output")
-    if [[ -z $READLINE_POINT ]]; then
-      echo "$READLINE_LINE"
-    else
-      READLINE_POINT=0x7fffffff
-    fi
-  }
-else # awk - fallback for POSIX systems
-  __fzf_history__() {
-    local output script deletefile
-    deletefile=$(mktemp)
-    [[ $(HISTTIMEFORMAT='' builtin history 1) =~ [[:digit:]]+ ]] # how many history entries
-    script='function P(b) { ++n; sub(/^[ *]/, "", b); if (!seen[b]++) { printf "%d\t%s%c", '$((BASH_REMATCH + 1))' - n, b, 0 } }
+    [[ -z $output ]] || output=$(command perl -pe 's/^\d*\t//' <<< "$output")
+  else # awk - fallback for POSIX systems
+    # Prefix continuation lines with a tab, as in the Perl path, so their
+    # leading digits cannot be mistaken for history numbers on output.
+    script='function P(b) { ++n; sub(/^[ *]/, "", b); if (!seen[b]++) { printf "%d\t%s%c", '$((last_hist + 1))' - n, b, 0 } }
     NR==1 { b = substr($0, 2); next }
     /^\t/ { P(b); b = substr($0, 2); next }
-    { b = b RS $0 }
+    { b = b RS "\t" $0 }
     END { if (NR) P(b) }'
     output=$(
       set +o pipefail
       builtin fc -lnr -2147483648 2> /dev/null | # ( $'\t '<lines>$'\n' )* ; <lines> ::= [^\n]* ( $'\n'<lines> )*
         __fzf_exec_awk "$script" |               # ( <counter>$'\t'<lines>$'\000' )*
-        __fzf_history_fzf "$deletefile"
+        __fzf_history_fzf "$binds"
     )
+    [[ -z $output ]] || output=$(__fzf_exec_awk '{ sub(/^[0-9]*\t/, ""); print }' <<< "$output")
+  fi
+  if [[ -n $deletefile ]]; then
     __fzf_history_delete "$deletefile"
     command rm -f "$deletefile"
-    [[ -n $output ]] || return
-    READLINE_LINE=${output#*$'\t'}
-    if [[ -z $READLINE_POINT ]]; then
-      echo "$READLINE_LINE"
-    else
-      READLINE_POINT=0x7fffffff
-    fi
-  }
-fi
+  fi
+  [[ -n $output ]] || return
+  READLINE_LINE=$output
+  if [[ -z ${READLINE_POINT-} ]]; then
+    echo "$READLINE_LINE"
+  else
+    READLINE_POINT=0x7fffffff
+  fi
+}
 
 # Required to refresh the prompt after fzf
 bind -m emacs-standard '"\C-\e(": redraw-current-line'
