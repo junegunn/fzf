@@ -1434,6 +1434,7 @@ func (t *Terminal) environImpl(target *previewPane) []string {
 	env = append(env, "FZF_LIST_LABEL="+t.listLabelOpts.label)
 	env = append(env, "FZF_INPUT_LABEL="+t.inputLabelOpts.label)
 	env = append(env, "FZF_HEADER_LABEL="+t.headerLabelOpts.label)
+	env = append(env, "FZF_FOOTER_LABEL="+t.footerLabelOpts.label)
 	direction := "down"
 	if t.layout == layoutDefault {
 		direction = "up"

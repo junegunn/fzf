@@ -1616,6 +1616,8 @@ fzf exports the following environment variables to its child processes.
 .br
 .BR FZF_HEADER_LABEL "    Header label string"
 .br
+.BR FZF_FOOTER_LABEL "    Footer label string"
+.br
 .BR FZF_ACTION "          The name of the last action performed"
 .br
 .BR FZF_KEY "             The name of the last key pressed"
@@ -2155,6 +2157,8 @@ A key or an event can be bound to one or more of the following actions.
     \fBbg\-cancel\fR                    (cancel background transform processes)
     \fBcancel\fR                       (clear query string if not empty, abort fzf otherwise)
     \fBchange\-border\-label(...)\fR     (change \fB\-\-border\-label\fR to the given string)
+    \fBchange\-footer(...)\fR           (change footer to the given string)
+    \fBchange\-footer\-label(...)\fR     (change \fB\-\-footer\-label\fR to the given string)
     \fBchange\-ghost(...)\fR            (change ghost text to the given string)
     \fBchange\-header(...)\fR           (change header to the given string; doesn't affect \fB\-\-header\-lines\fR)
     \fBchange\-header\-lines(N)\fR       (change the number of \fB\-\-header\-lines\fR)
@@ -2265,6 +2269,8 @@ A key or an event can be bound to one or more of the following actions.
     \fBtrack\-current\fR                (track the current item; automatically disabled if focus changes)
     \fBtransform(...)\fR               (transform states using the output of an external command)
     \fBtransform\-border\-label(...)\fR  (transform border label using an external command)
+    \fBtransform\-footer(...)\fR        (transform footer using an external command)
+    \fBtransform\-footer\-label(...)\fR  (transform footer label using an external command)
     \fBtransform\-ghost(...)\fR         (transform ghost text using an external command)
     \fBtransform\-header(...)\fR        (transform header using an external command)
     \fBtransform\-header\-lines(...)\fR  (transform the number of \fB\-\-header\-lines\fR using an external command)

@@ -2033,6 +2033,21 @@ class TestCore < TestInteractive
     end
   end
 
+  def test_footer_label_variable
+    tmux.send_keys "seq 5 | FZF_FOOTER_LABEL=stale #{FZF} --footer hint --footer-border --footer-label Files " \
+                   "--preview 'echo \"mode=[${FZF_FOOTER_LABEL-unset}]\"' " \
+                   "--bind 'c:change-footer-label(Commits)+refresh-preview," \
+                   't:transform-footer-label(echo "$FZF_FOOTER_LABEL view")+refresh-preview,' \
+                   "x:change-footer-label()+refresh-preview'", :Enter
+    tmux.until { |lines| assert lines.any_include?('mode=[Files]') }
+    tmux.send_keys :c
+    tmux.until { |lines| assert lines.any_include?('mode=[Commits]') }
+    tmux.send_keys :t
+    tmux.until { |lines| assert lines.any_include?('mode=[Commits view]') }
+    tmux.send_keys :x
+    tmux.until { |lines| assert lines.any_include?('mode=[]') }
+  end
+
   def test_info_separator_unicode
     tmux.send_keys 'seq 100 | fzf -q55', :Enter
     tmux.until { assert_includes(it[-2], '  1/100 ─') }
