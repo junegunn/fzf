@@ -38,6 +38,10 @@ func (r revision) compatible(other revision) bool {
 	return r.major == other.major
 }
 
+func (r revision) after(other revision) bool {
+	return r.major > other.major || r.major == other.major && r.minor > other.minor
+}
+
 func buildItemTransformer(opts *Options) func(*Item) string {
 	if opts.AcceptNth != nil {
 		fn := opts.AcceptNth(opts.Delimiter)
@@ -80,6 +84,9 @@ func Run(opts *Options) (int, error) {
 
 	sort := opts.Sort > 0
 	sortCriteria = opts.Criteria
+	if opts.HeaderLines > math.MaxInt32 {
+		opts.HeaderLines = math.MaxInt32
+	}
 
 	// Event channel
 	eventBox := util.NewEventBox()
@@ -228,6 +235,7 @@ func Run(opts *Options) (int, error) {
 	}
 
 	nth := opts.Nth
+	var appliedWithNth *withNthSpec
 	inputRevision := revision{}
 	snapshotRevision := revision{}
 	patternCache := make(map[string]*Pattern)
@@ -237,9 +245,6 @@ func Run(opts *Options) (int, error) {
 			patternCache = make(map[string]*Pattern)
 		}
 		excluded = exclusions{}
-	}
-	if opts.HeaderLines > math.MaxInt32 {
-		opts.HeaderLines = math.MaxInt32
 	}
 	headerLines := int32(opts.HeaderLines)
 	headerUpdated := false
@@ -488,18 +493,26 @@ func Run(opts *Options) (int, error) {
 							excluded = val.excluded
 							bump = true
 						}
-						if val.nth != nil {
+						if !compareRanges(val.nth, nth) {
 							// Change nth and clear caches
-							nth = *val.nth
+							nth = val.nth
 							bump = true
 						}
-						if val.headerLines != nil {
-							headerLines = int32(*val.headerLines)
+						if val.headerLines != headerLines {
+							headerLines = val.headerLines
 							headerUpdated = false
 							headerLinesChanged = true
+							// A coalesced reload can skip the search below, and
+							// with zero header lines EOF won't update the header.
+							if headerLines == 0 {
+								terminal.UpdateHeader(nil)
+							}
 							bump = true
 						}
-						if val.withNth != nil {
+						// Each change creates a new immutable spec, so ordinary
+						// searches can reuse it without transforming the list again.
+						if val.withNth != nil && val.withNth != appliedWithNth {
+							appliedWithNth = val.withNth
 							newTransformer := val.withNth.fn
 							// Cancel any in-flight scan and block the terminal from reading
 							// items before mutating them in-place. Snapshot shares middle
@@ -517,6 +530,9 @@ func Run(opts *Options) (int, error) {
 							}, func() {
 								nthTransformer = newTransformer
 							})
+							// Results from the previous search can still be in flight.
+							previous := inputRevision
+							terminal.beforeWithNth = &previous
 							terminal.ResumeRendering()
 							matcher.ResumeScan()
 							withNthChanged = true
@@ -562,12 +578,8 @@ func Run(opts *Options) (int, error) {
 					}
 					if headerLinesChanged {
 						terminal.UpdateCount(max(0, total-int(headerLines)), !reading, nil)
-						if headerLines > 0 {
-							terminal.UpdateHeader(GetItems(snapshot, int(headerLines)))
-						} else {
-							terminal.UpdateHeader(nil)
-						}
-					} else if withNthChanged && headerLines > 0 {
+					}
+					if (headerLinesChanged || withNthChanged) && headerLines > 0 {
 						terminal.UpdateHeader(GetItems(snapshot, int(headerLines)))
 					}
 					matcher.Reset(snapshot, input(), true, !reading, sort, snapshotRevision)

@@ -399,7 +399,7 @@ type Terminal struct {
 	hasResizeActions  bool
 	triggerLoad       bool
 	pendingReqList    bool
-	filterSelection   bool
+	beforeWithNth     *revision
 	reading           bool
 	readingSync       bool // reading the output of reload-sync
 	running           *util.AtomicBool
@@ -813,9 +813,9 @@ func (e *exclusions) add(indices []int32) {
 type searchRequest struct {
 	sort        bool
 	sync        bool
-	nth         *[]Range
+	nth         []Range
 	withNth     *withNthSpec
-	headerLines *int
+	headerLines int32
 	command     *commandSpec
 	environ     []string
 	changed     bool
@@ -2173,20 +2173,23 @@ func (t *Terminal) UpdateList(result MatchResult) {
 		t.revision = newRevision
 		t.version++
 
-		// Filter out selections that no longer match after with-nth change.
-		// Must be inside the revision check so we don't consume the flag
-		// on a stale EvtSearchFin from a previous search.
-		if t.filterSelection && t.multi > 0 && len(t.selected) > 0 {
-			matchMap := t.resultMerger.ToMap()
-			filtered := make(map[int32]selectedItem)
-			for k, v := range t.selected {
-				if _, matched := matchMap[k]; matched {
-					filtered[k] = v
+		if t.beforeWithNth != nil && newRevision.after(*t.beforeWithNth) {
+			// Only a result that includes the new fields can tell us which
+			// selections still match. Invalidate rows cached before the change.
+			t.beforeWithNth = nil
+			t.clearNumLinesCache()
+			t.forceRerenderList()
+
+			// Drop selections that no longer match the displayed fields.
+			if t.multi > 0 && len(t.selected) > 0 {
+				matchMap := t.resultMerger.ToMap()
+				for k := range t.selected {
+					if _, matched := matchMap[k]; !matched {
+						delete(t.selected, k)
+					}
 				}
 			}
-			t.selected = filtered
 		}
-		t.filterSelection = false
 	}
 	if t.triggerLoad {
 		t.triggerLoad = false
@@ -7055,9 +7058,9 @@ func (t *Terminal) Loop() error {
 		}
 		return t.input[:min(len(t.input), maxPatternLength)]
 	}
-	var newNth *[]Range
-	var newWithNth *withNthSpec
-	var newHeaderLines *int
+	// Keep the latest transformation across key events. A later search
+	// request can replace an earlier one before the coordinator reads it.
+	var withNth *withNthSpec
 	var newCommand *commandSpec
 	var reloadSync bool
 	var denylist []int32
@@ -7099,9 +7102,6 @@ func (t *Terminal) Loop() error {
 			pane.refresh = noRefresh
 		}
 		resumeSearch = false
-		newNth = nil
-		newWithNth = nil
-		newHeaderLines = nil
 		newCommand = nil
 		reloadSync = false
 		denylist = nil
@@ -7605,7 +7605,6 @@ func (t *Terminal) Loop() error {
 				capture(true, func(expr string) {
 					if n, err := strconv.Atoi(expr); err == nil && n >= 0 && n != t.headerLines {
 						t.headerLines = n
-						newHeaderLines = &n
 						changed = true
 						// Deselect items that are now part of the header
 						for idx := range t.selected {
@@ -7659,7 +7658,6 @@ func (t *Terminal) Loop() error {
 						})
 					}
 					if nth, ok := resolve(expr); ok && !isCurrent(nth) {
-						newNth = &nth
 						changed = true
 						t.nthCurrent = nth
 						t.forceRerenderList()
@@ -7688,15 +7686,12 @@ func (t *Terminal) Loop() error {
 					withNthExpr := resolve(expr)
 					if withNthExpr != t.withNthExpr {
 						if factory, err := nthTransformer(withNthExpr); err == nil {
-							newWithNth = &withNthSpec{fn: factory(t.delimiter)}
+							withNth = &withNthSpec{fn: factory(t.delimiter)}
 						} else {
 							return
 						}
 						t.withNthExpr = withNthExpr
-						t.filterSelection = true
 						changed = true
-						t.clearNumLinesCache()
-						t.forceRerenderList()
 					}
 				})
 			case actChangeQuery:
@@ -8953,7 +8948,12 @@ func (t *Terminal) Loop() error {
 			if len(denylist) > 0 {
 				t.excluded.add(denylist)
 			}
-			reloadRequest = &searchRequest{sort: t.sort, sync: reloadSync, nth: newNth, withNth: newWithNth, headerLines: newHeaderLines, command: newCommand, environ: t.environ(), changed: changed, excluded: t.excluded, revision: t.resultMerger.Revision()}
+			reloadRequest = &searchRequest{
+				sort: t.sort, sync: reloadSync, changed: changed,
+				nth: t.nthCurrent, withNth: withNth, headerLines: int32(t.headerLines),
+				command: newCommand, environ: t.environ(),
+				excluded: t.excluded, revision: t.resultMerger.Revision(),
+			}
 		}
 
 		// Dispatch queued background requests

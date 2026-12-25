@@ -2700,6 +2700,15 @@ class TestCore < TestInteractive
     end
   end
 
+  def test_change_with_nth_after_redraw
+    # With more than one chunk the first items are updated in place.
+    # execute redraws the old list before the new fields are applied.
+    tmux.send_keys "seq 5000 | sed 's/$/ text/' | #{FZF} --sync --with-nth 1 --bind 'x:change-with-nth(2)+execute(true)'", :Enter
+    tmux.until { |lines| assert_includes lines, '> 1' }
+    tmux.send_keys :x
+    tmux.until { |lines| assert_includes lines, '> text' }
+  end
+
   def test_change_with_nth_default
     # Empty value restores the default --with-nth
     tmux.send_keys %(echo -e 'a b c\nd e f' | #{FZF} --with-nth 1 --bind 'space:change-with-nth(2|)'), :Enter
@@ -2938,6 +2947,17 @@ class TestCore < TestInteractive
     end
   end
 
+  def test_change_with_nth_after_exclude
+    tmux.send_keys "seq 200 | sed 's/^/abc miss /' | #{FZF} --sync --multi --query abc --with-nth 1 " \
+                   "--bind 'a:select-all,e:exclude,x:change-with-nth(2)'", :Enter
+    tmux.until { |lines| assert_equal 200, lines.match_count }
+    tmux.send_keys 'a'
+    tmux.until { |lines| assert_equal 200, lines.select_count }
+    # The result of exclude can arrive after the field change has started.
+    tmux.send_keys 'ex'
+    tmux.until { |lines| assert_equal [0, 200, 0], lines.counts }
+  end
+
   def test_change_with_nth_multiline
     # Each item has 3 lines: "N-a\nN-b\nN-c"
     # --with-nth 1 shows 1 line per item, --with-nth 1..3 shows 3 lines per item
@@ -3114,6 +3134,26 @@ class TestCore < TestInteractive
     # A reload still clears the paused filter.
     tmux.send_keys :l
     tmux.until { |lines| assert_equal 30, lines.match_count }
+  end
+
+  def test_restore_excluded_after_field_changes
+    tmux.send_keys "seq 100 | sed 's/$/ abc ghi/' | GOMAXPROCS=1 #{FZF} --sync --with-nth 1 " \
+                   "--bind 'e:exclude,x:change-with-nth(2..)+change-nth(2)+change-header-lines(1),r:restore-excluded'", :Enter
+    tmux.until { |lines| assert_equal 100, lines.match_count }
+    tmux.send_keys :Up, :e
+    tmux.until { |lines| assert_equal 99, lines.match_count }
+
+    # These are separate bindings. Both can be queued before the coordinator
+    # picks up the next search request.
+    tmux.send_keys 'xr'
+    tmux.until do |lines|
+      assert_equal [99, 99], lines.counts.first(2)
+      assert_includes lines, '> abc ghi'
+    end
+    tmux.send_keys 'abc'
+    tmux.until { |lines| assert_equal [0, 99], lines.counts.first(2) }
+    tmux.send_keys 'C-u', 'ghi'
+    tmux.until { |lines| assert_equal 99, lines.match_count }
   end
 
   def test_restore_excluded_action_order
@@ -3545,6 +3585,20 @@ class TestCore < TestInteractive
       assert_equal 5, lines.item_count
       # All items are now in the list, cursor stays on item 4
       assert lines.any_include?('> 4')
+    end
+  end
+
+  def test_change_header_lines_before_reload
+    tmux.send_keys "(echo OLD; seq 3) | GOMAXPROCS=1 #{FZF} --sync --header-lines 1 " \
+                   "--bind 'x:change-header-lines(0),r:reload-sync(seq 10),d:clear-screen+change-prompt(DONE)'", :Enter
+    tmux.until { |lines| assert_includes lines, '  OLD' }
+    # The reload can replace the pending header change before it is processed.
+    tmux.send_keys 'xr'
+    tmux.until { |lines| assert_equal [10, 10], lines.counts.first(2) }
+    tmux.send_keys :d
+    tmux.until do |lines|
+      assert_equal 'DONE', lines.last
+      assert_equal '1', lines[-3].delete_prefix('>').strip
     end
   end
 
