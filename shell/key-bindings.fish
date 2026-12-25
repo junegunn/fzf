@@ -139,7 +139,8 @@ function fzf_key_bindings
     set -l -- cursor_line (commandline --line)
 
     # Set tabstop length - use user value if set
-    set -l tabstop (string match -rga -- '--tabstop(?:=|\\s+)(?:0*)(\\d+)' (__fzf_defaults '--tabstop=4' $FZF_CTRL_R_OPTS))[-1]
+    set -l defaults (__fzf_defaults '--tabstop=4')
+    set -l tabstop (string match -rga -- '--tabstop(?:=|\\s+)(?:0*)(\\d+)' "$defaults $FZF_CTRL_R_OPTS")[-1]
 
     # Set the time format of command prefix (customizable by user variable)
     if test -n "$FZF_CTRL_R_TIMEFORMAT"
@@ -292,7 +293,7 @@ function fzf_key_bindings
     functions --erase $function_names
 
     # Finalize fzf options
-    set -lx -- FZF_DEFAULT_OPTS (__fzf_defaults '' \
+    set -lx -- FZF_DEFAULT_OPTS (string join ' ' -- $defaults \
       "--nth=2..,.. --scheme=history --multi --no-multi-line" \
       "--no-wrap --wrap-sign='$wrap_tabs↳ ' --preview-wrap-sign='↳ ' --freeze-left=1" \
       "--bind='alt-enter:execute-silent(unlink -- $no_reformat_flag &>/dev/null)+accept'" \
