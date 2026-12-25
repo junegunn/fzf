@@ -861,20 +861,7 @@ module CompletionTest
   end
 end
 
-class TestBash < TestBase
-  include TestShell
-  include CompletionTest
-
-  def shell
-    :bash
-  end
-
-  def new_shell
-    tmux.prepare
-    tmux.send_keys "FZF_TMUX=1 #{Shell.bash}", :Enter
-    tmux.prepare
-  end
-
+module HistoryDeletionTest
   def test_ctrl_r_delete
     tmux.prepare
     tmux.send_keys 'echo to-keep', :Enter
@@ -902,6 +889,23 @@ class TestBash < TestBase
     tmux.send_keys 'S-Delete'
     tmux.until { |lines| assert_equal 0, lines.match_count }
 
+    # Undo both deletions with no matches left, then reopen to check history.
+    tmux.send_keys 'C-z'
+    tmux.until do |lines|
+      assert_equal 3, lines.match_count
+      assert_equal 0, lines.select_count
+    end
+    tmux.send_keys :Escape
+    tmux.prepare
+    tmux.send_keys 'C-r'
+    tmux.until { |lines| assert_operator lines.match_count, :>, 0 }
+    tmux.send_keys 'to-delete'
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+    tmux.send_keys :BTab, :BTab, :BTab
+    tmux.until { |lines| assert_equal 3, lines.select_count }
+    tmux.send_keys 'S-Delete'
+    tmux.until { |lines| assert_equal 0, lines.match_count }
+
     # Exit without selecting
     tmux.send_keys :Escape
     tmux.prepare
@@ -922,6 +926,22 @@ class TestBash < TestBase
     tmux.send_keys :Enter
     tmux.until { |lines| assert_equal 'echo to-keep', lines[-1] }
     tmux.send_keys 'C-c'
+  end
+end
+
+class TestBash < TestBase
+  include TestShell
+  include CompletionTest
+  include HistoryDeletionTest
+
+  def shell
+    :bash
+  end
+
+  def new_shell
+    tmux.prepare
+    tmux.send_keys "FZF_TMUX=1 #{Shell.bash}", :Enter
+    tmux.prepare
   end
 
   def test_dynamic_completion_loader
@@ -1111,6 +1131,7 @@ end
 class TestFish < TestBase
   include TestShell
   include CompletionTest
+  include HistoryDeletionTest
 
   def shell
     :fish

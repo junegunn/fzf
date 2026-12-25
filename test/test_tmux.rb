@@ -28,6 +28,31 @@ class TestTmux < TestInteractive
     assert_equal '99', fzf_output
   end
 
+  def test_ctrl_z_binding_from_defaults
+    tmux.focus
+    File.write(tempname, "--bind=ctrl-z:accept\n")
+    ['fzf --popup', 'fzf-tmux -d --'].each do |cmd|
+      ['FZF_DEFAULT_OPTS=--bind=ctrl-z:accept', "FZF_DEFAULT_OPTS_FILE=#{tempname.shellescape}"].each do |defaults|
+        tmux.send_keys "seq 5 | PATH=#{BASE}/bin:$PATH #{defaults} #{cmd} --margin 0; echo code:$?", :Enter
+        tmux.until { |lines| assert_equal 5, lines.match_count }
+        tmux.send_keys 'C-z'
+        tmux.until { |lines| assert_equal 'code:0', lines[-1] }
+      end
+    end
+  end
+
+  def test_ctrl_z_does_not_suspend
+    tmux.focus
+    ['fzf --popup', 'fzf-tmux -d --'].each do |cmd|
+      tmux.send_keys "seq 5 | PATH=#{BASE}/bin:$PATH #{cmd} --margin 0; echo code:$?", :Enter
+      tmux.until { |lines| assert_equal 5, lines.match_count }
+      tmux.send_keys 'C-z', '3'
+      tmux.until { |lines| assert_equal 1, lines.match_count }
+      tmux.send_keys :Enter
+      tmux.until { |lines| assert_equal 'code:0', lines[-1] }
+    end
+  end
+
   def test_floating_pane_toggle_zoom
     tmux.send_keys "seq 100 | #{fzf('--popup center,50% --margin 0')}", :Enter
     tmux.until { |lines| assert_equal 100, lines.item_count }

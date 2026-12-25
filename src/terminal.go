@@ -409,6 +409,7 @@ type Terminal struct {
 	printer           func(string)
 	printsep          string
 	passMerger        *Merger
+	excluded          exclusions
 	version           int64
 	revision          revision
 	bgVersion         int64
@@ -708,6 +709,7 @@ const (
 	actBell
 	actExclude
 	actExcludeMulti
+	actRestoreExcluded
 	actAsync
 	actWait
 )
@@ -791,6 +793,23 @@ type withNthSpec struct {
 	fn func([]Token, int32) string // nil = clear (restore original)
 }
 
+// Search events can coalesce, so each request carries the entire set.
+// Running searches keep reading their copy while we build the next one.
+type exclusions struct {
+	version int
+	indices map[int32]struct{}
+}
+
+func (e *exclusions) add(indices []int32) {
+	items := make(map[int32]struct{}, len(e.indices)+len(indices))
+	maps.Copy(items, e.indices)
+	for _, index := range indices {
+		items[index] = struct{}{}
+	}
+	e.indices = items
+	e.version++
+}
+
 type searchRequest struct {
 	sort        bool
 	sync        bool
@@ -800,7 +819,7 @@ type searchRequest struct {
 	command     *commandSpec
 	environ     []string
 	changed     bool
-	denylist    []int32
+	excluded    exclusions
 	revision    revision
 }
 
@@ -2122,6 +2141,7 @@ func (t *Terminal) UpdateList(result MatchResult) {
 	}
 	if t.revision != newRevision {
 		if !t.revision.compatible(newRevision) {
+			t.excluded = exclusions{}
 			// Reloaded: capture selection keys for restoration, then clear (reload-sync only)
 			if t.trackSync && len(t.idNth) > 0 && t.multi > 0 && len(t.selected) > 0 {
 				t.pendingSelections = make(map[string]selectedItem, len(t.selected))
@@ -7446,8 +7466,8 @@ func (t *Terminal) Loop() error {
 				t.tui.Bell()
 			case actExcludeMulti:
 				if len(t.selected) > 0 {
-					for _, item := range t.sortSelected() {
-						denylist = append(denylist, item.item.Index())
+					for index := range t.selected {
+						denylist = append(denylist, index)
 					}
 					// Clear selected items
 					t.selected = make(map[int32]selectedItem)
@@ -7463,6 +7483,14 @@ func (t *Terminal) Loop() error {
 				if item := t.currentItem(); item != nil {
 					denylist = append(denylist, item.Index())
 					t.deselectItem(item)
+					changed = true
+				}
+			case actRestoreExcluded:
+				// Discard earlier exclusions in this binding, but allow later ones.
+				denylist = nil
+				if len(t.excluded.indices) > 0 {
+					t.excluded.indices = nil
+					t.excluded.version++
 					changed = true
 				}
 			case actExecute, actExecuteSilent:
@@ -8922,7 +8950,10 @@ func (t *Terminal) Loop() error {
 		}
 		var reloadRequest *searchRequest
 		if reload {
-			reloadRequest = &searchRequest{sort: t.sort, sync: reloadSync, nth: newNth, withNth: newWithNth, headerLines: newHeaderLines, command: newCommand, environ: t.environ(), changed: changed, denylist: denylist, revision: t.resultMerger.Revision()}
+			if len(denylist) > 0 {
+				t.excluded.add(denylist)
+			}
+			reloadRequest = &searchRequest{sort: t.sort, sync: reloadSync, nth: newNth, withNth: newWithNth, headerLines: newHeaderLines, command: newCommand, environ: t.environ(), changed: changed, excluded: t.excluded, revision: t.resultMerger.Revision()}
 		}
 
 		// Dispatch queued background requests

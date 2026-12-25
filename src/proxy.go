@@ -127,7 +127,8 @@ func newPaneZoomer() paneZoomer {
 
 func popupArgStr(args []string, opts *Options) (string, string) {
 	fzf, rest := args[0], args[1:]
-	args = []string{"--bind=ctrl-z:ignore"}
+	// An empty action list keeps explicit CTRL-Z bindings and disables default suspension.
+	args = []string{"--bind=ctrl-z:"}
 	if !opts.Tmux.border && (opts.BorderShape == tui.BorderUndefined || opts.BorderShape == tui.BorderLine) {
 		if tui.DefaultBorderShape == tui.BorderRounded {
 			rest = append(rest, "--border=rounded")

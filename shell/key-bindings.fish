@@ -284,6 +284,7 @@ function fzf_key_bindings
     # Create temporary files for storing commands selected for deletion, and
     # for flagging the reformat action.
     set -l -- delete_file (mktemp); or return 1
+    set -l -- delete_path (string escape -n -- $delete_file)
     set -l -- no_reformat_flag (mktemp); or return 1
 
     # Store the definitions of subshell functions, so that they can be made
@@ -297,7 +298,8 @@ function fzf_key_bindings
       "--nth=2..,.. --scheme=history --multi --no-multi-line" \
       "--no-wrap --wrap-sign='$wrap_tabs↳ ' --preview-wrap-sign='↳ ' --freeze-left=1" \
       "--bind='alt-enter:execute-silent(unlink -- $no_reformat_flag &>/dev/null)+accept'" \
-      "--bind='shift-delete:execute-silent(cat {+sf3..} >>$delete_file)+exclude-multi'" \
+      '--bind='(string escape -n -- "shift-delete:execute-silent(cat {+sf3..} >> $delete_path)+exclude-multi") \
+      '--bind='(string escape -n -- "ctrl-z:transform(true > $delete_path && echo restore-excluded)") \
       "--bind=ctrl-r:toggle-sort,alt-r:toggle-raw --highlight-line $FZF_CTRL_R_OPTS" \
       "--accept-nth=3.. --delimiter='\t' --ansi --read0 --print0" \
       '--with-shell='(string escape -n -- (status fish-path)" -C $subshell_functions -c"))

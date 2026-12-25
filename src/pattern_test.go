@@ -311,6 +311,23 @@ func buildPatternWith(cache *ChunkCache, runes []rune) *Pattern {
 		false, true, []Range{}, Delimiter{}, revision{}, runes, nil, 0)
 }
 
+func TestRestoreExcludedWithCachedBitmap(t *testing.T) {
+	cache := NewChunkCache()
+	chunk := &Chunk{count: chunkSize}
+	chunk.items[0].text = util.ToChars([]byte("example"))
+
+	// An in-flight search can populate the cache after restoration cleared it.
+	previous := buildPatternWith(cache, []rune("exam"))
+	previous.denylist = map[int32]struct{}{0: {}}
+	if matches := previous.Match(chunk, slab); len(matches) != 0 {
+		t.Fatal("expected the matching item to be excluded")
+	}
+	restored := buildPatternWith(cache, []rune("example"))
+	if matches := restored.Match(chunk, slab); len(matches) != 1 {
+		t.Fatal("cached prefix hid the restored item")
+	}
+}
+
 func TestBitmapCacheBenefit(t *testing.T) {
 	numChunks := 100
 	chunks := buildChunks(numChunks)

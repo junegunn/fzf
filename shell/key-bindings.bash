@@ -90,6 +90,16 @@ __fzf_history_delete() {
   fi
 }
 
+__fzf_history_fzf() {
+  local file binds
+  builtin printf -v file %q "$1"
+  builtin printf -v binds ' --bind=%q' \
+    "shift-delete:execute-silent(cat {+f1} >> $file)+exclude-multi" \
+    "ctrl-z:transform(true > $file && echo restore-excluded)"
+  FZF_DEFAULT_OPTS=$(__fzf_defaults "" "-n2..,.. --scheme=history --bind=ctrl-r:toggle-sort,alt-r:toggle-raw --wrap-sign '"$'\t'"↳ ' --highlight-line $binds --multi ${FZF_CTRL_R_OPTS-} --read0") \
+  FZF_DEFAULT_OPTS_FILE='' $(__fzfcmd) --query "$READLINE_LINE"
+}
+
 if command -v perl > /dev/null; then
   __fzf_history__() {
     local output script deletefile
@@ -99,8 +109,7 @@ if command -v perl > /dev/null; then
       set +o pipefail
       builtin fc -lnr -2147483648 |
         last_hist=$(HISTTIMEFORMAT='' builtin history 1) command perl -n -l0 -e "$script" |
-        FZF_DEFAULT_OPTS=$(__fzf_defaults "" "-n2..,.. --scheme=history --bind=ctrl-r:toggle-sort,alt-r:toggle-raw --wrap-sign '"$'\t'"↳ ' --highlight-line --bind 'shift-delete:execute-silent(cat {+f1} >> \"$deletefile\")+exclude-multi' --multi ${FZF_CTRL_R_OPTS-} --read0") \
-        FZF_DEFAULT_OPTS_FILE='' $(__fzfcmd) --query "$READLINE_LINE"
+        __fzf_history_fzf "$deletefile"
     )
     __fzf_history_delete "$deletefile"
     command rm -f "$deletefile"
@@ -126,8 +135,7 @@ else # awk - fallback for POSIX systems
       set +o pipefail
       builtin fc -lnr -2147483648 2> /dev/null | # ( $'\t '<lines>$'\n' )* ; <lines> ::= [^\n]* ( $'\n'<lines> )*
         __fzf_exec_awk "$script" |               # ( <counter>$'\t'<lines>$'\000' )*
-        FZF_DEFAULT_OPTS=$(__fzf_defaults "" "-n2..,.. --scheme=history --bind=ctrl-r:toggle-sort,alt-r:toggle-raw --wrap-sign '"$'\t'"↳ ' --highlight-line --bind 'shift-delete:execute-silent(cat {+f1} >> \"$deletefile\")+exclude-multi' --multi ${FZF_CTRL_R_OPTS-} --read0") \
-        FZF_DEFAULT_OPTS_FILE='' $(__fzfcmd) --query "$READLINE_LINE"
+        __fzf_history_fzf "$deletefile"
     )
     __fzf_history_delete "$deletefile"
     command rm -f "$deletefile"

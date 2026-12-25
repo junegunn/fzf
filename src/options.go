@@ -1985,6 +1985,8 @@ func parseActionList(masked string, original string, prevActions []*action, putA
 			appendAction(actExclude)
 		case "exclude-multi":
 			appendAction(actExcludeMulti)
+		case "restore-excluded":
+			appendAction(actRestoreExcluded)
 		case "bg-cancel":
 			appendAction(actBgCancel)
 		default:

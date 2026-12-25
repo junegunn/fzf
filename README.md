@@ -541,7 +541,10 @@ the following key bindings in bash, zsh, fish, and Nushell.
       of a match. In this mode, you can press `CTRL-N` and `CTRL-P` to move
       between the matching items only.
     - Press `CTRL-/` or `ALT-/` to toggle line wrapping
-    - Press `SHIFT-DELETE` to delete the selected commands (bash and fish)
+    - In Bash and Fish, press `SHIFT-DELETE` to mark the selected commands for
+      deletion, or the current command if none are selected. Press `CTRL-Z` to
+      undo all pending deletions. Deletions take effect when fzf exits, even
+      if you press `ESC`.
     - Fish shell only:
       - Press `ALT-ENTER` to reformat and insert the selected commands
       - Press `ALT-T` to cycle through command prefix (timestamp, date/time, none)

@@ -414,6 +414,9 @@ func (p *Pattern) matchChunk(chunk *Chunk, cachedBitmap *ChunkBitmap, slab *util
 			continue
 		}
 		if _, prs := p.denylist[chunk.items[idx].Index()]; prs {
+			// We skipped matching this item. Keep it as a candidate in case
+			// a later search reuses the bitmap after restore-excluded.
+			bitmap[idx/64] |= uint64(1) << (idx % 64)
 			continue
 		}
 		if match, _, _ := p.MatchItem(&chunk.items[idx], p.withPos, slab); match.item != nil {

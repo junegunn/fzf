@@ -3,7 +3,6 @@ package fzf
 
 import (
 	"fmt"
-	"maps"
 	"math"
 	"os"
 	"sync"
@@ -232,15 +231,12 @@ func Run(opts *Options) (int, error) {
 	inputRevision := revision{}
 	snapshotRevision := revision{}
 	patternCache := make(map[string]*Pattern)
-	denyMutex := sync.Mutex{}
-	denylist := make(map[int32]struct{})
-	clearDenylist := func() {
-		denyMutex.Lock()
-		if len(denylist) > 0 {
+	var excluded exclusions
+	clearExclusions := func() {
+		if len(excluded.indices) > 0 {
 			patternCache = make(map[string]*Pattern)
 		}
-		denylist = make(map[int32]struct{})
-		denyMutex.Unlock()
+		excluded = exclusions{}
 	}
 	if opts.HeaderLines > math.MaxInt32 {
 		opts.HeaderLines = math.MaxInt32
@@ -248,12 +244,9 @@ func Run(opts *Options) (int, error) {
 	headerLines := int32(opts.HeaderLines)
 	headerUpdated := false
 	patternBuilder := func(runes []rune) *Pattern {
-		denyMutex.Lock()
-		denylistCopy := maps.Clone(denylist)
-		denyMutex.Unlock()
 		return BuildPattern(cache, patternCache,
 			opts.Fuzzy, opts.FuzzyAlgo, opts.Extended, opts.Case, opts.Normalize, forward, withPos,
-			opts.Filter == nil, nth, opts.Delimiter, inputRevision, runes, denylistCopy, headerLines)
+			opts.Filter == nil, nth, opts.Delimiter, inputRevision, runes, excluded.indices, headerLines)
 	}
 	matcher := NewMatcher(cache, patternBuilder, sort, opts.Tac, eventBox, inputRevision, opts.Threads)
 
@@ -401,7 +394,7 @@ func Run(opts *Options) (int, error) {
 	var count int
 	restart := func(command commandSpec, environ []string) {
 		if !useSnapshot {
-			clearDenylist()
+			clearExclusions()
 		}
 		reading = true
 		headerUpdated = false
@@ -451,7 +444,7 @@ func Run(opts *Options) (int, error) {
 						reading = reading && evt == EvtReadNew
 					}
 					if useSnapshot && evt == EvtReadFin { // reload-sync
-						clearDenylist()
+						clearExclusions()
 						useSnapshot = false
 					}
 					if !useSnapshot {
@@ -491,12 +484,8 @@ func Run(opts *Options) (int, error) {
 						environ = val.environ
 						changed = val.changed
 						bump := false
-						if len(val.denylist) > 0 && val.revision.compatible(inputRevision) {
-							denyMutex.Lock()
-							for _, itemIndex := range val.denylist {
-								denylist[itemIndex] = struct{}{}
-							}
-							denyMutex.Unlock()
+						if val.excluded.version != excluded.version && val.revision.compatible(inputRevision) {
+							excluded = val.excluded
 							bump = true
 						}
 						if val.nth != nil {
@@ -562,7 +551,9 @@ func Run(opts *Options) (int, error) {
 						// We want to avoid showing empty list when reload is triggered
 						// and the query string is changed at the same time i.e. command != nil && changed
 						if command == nil || newCount > 0 {
-							if snapshotRevision != inputRevision {
+							// Keep the paused query across minor changes such as exclusions.
+							// Only a reload replaces the input.
+							if !snapshotRevision.compatible(inputRevision) {
 								query = []rune{}
 							}
 							snapshot = newSnapshot

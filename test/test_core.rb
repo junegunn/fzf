@@ -3058,6 +3058,82 @@ class TestCore < TestInteractive
     end
   end
 
+  def test_restore_excluded
+    tmux.send_keys %(seq 1000 | #{fzf(:multi, :bind, 'x:exclude,d:exclude-multi,r:restore-excluded')}), :Enter
+    tmux.until { |lines| assert_equal 1000, lines.match_count }
+    tmux.send_keys :x
+    tmux.until { |lines| assert_equal 999, lines.match_count }
+    tmux.send_keys :BTab, :BTab, :d
+    tmux.until do |lines|
+      assert_equal 997, lines.match_count
+      assert_includes lines, '> 6'
+    end
+
+    # Keep a selection outside the query while restoring the only match.
+    tmux.send_keys :Tab, '^1$'
+    tmux.until do |lines|
+      assert_equal 0, lines.match_count
+      assert_equal 1, lines.select_count
+    end
+    tmux.send_keys :r
+    tmux.until do |lines|
+      assert_equal 1, lines.match_count
+      assert_includes lines, '> 1'
+      assert_includes lines, '> ^1$'
+    end
+    tmux.send_keys 'C-u'
+    tmux.until do |lines|
+      assert_equal 1000, lines.match_count
+      assert_equal 1, lines.select_count
+    end
+    tmux.send_keys :Enter
+    assert_equal '6', fzf_output.chomp
+  end
+
+  def test_restore_excluded_while_search_disabled
+    tmux.send_keys %(seq 20 | #{FZF} --multi --bind 'x:exclude,m:exclude-multi,r:restore-excluded,d:disable-search,l:reload-sync(seq 30)'), :Enter
+    tmux.until { |lines| assert_equal 20, lines.match_count }
+    tmux.send_keys :x
+    tmux.until { |lines| assert_equal 19, lines.match_count }
+    tmux.send_keys '1'
+    tmux.until { |lines| assert_equal 10, lines.match_count }
+
+    # Keep filtering by "1" even as the prompt changes to "17".
+    tmux.send_keys :d, '7', :r
+    tmux.until do |lines|
+      assert_includes lines, '> 17'
+      assert_equal 11, lines.match_count
+    end
+    tmux.send_keys :x
+    tmux.until { |lines| assert_equal 10, lines.match_count }
+    tmux.send_keys :BTab, :BTab, :m
+    tmux.until { |lines| assert_equal 8, lines.match_count }
+    tmux.send_keys :r
+    tmux.until { |lines| assert_equal 11, lines.match_count }
+
+    # A reload still clears the paused filter.
+    tmux.send_keys :l
+    tmux.until { |lines| assert_equal 30, lines.match_count }
+  end
+
+  def test_restore_excluded_action_order
+    tmux.send_keys %(seq 5 | #{FZF} --bind 'x:exclude,y:restore-excluded+exclude,z:exclude+restore-excluded+wait+transform-header(echo count=$FZF_MATCH_COUNT)'), :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :x
+    tmux.until { |lines| assert_includes lines, '> 2' }
+    tmux.send_keys :y
+    tmux.until do |lines|
+      assert_equal 4, lines.match_count
+      assert_includes lines, '> 1'
+      refute_includes lines, '  2'
+    end
+    tmux.send_keys :z
+    tmux.until do |lines|
+      assert_equal 5, lines.match_count
+      assert lines.any_include?('count=5')
+    end
+  end
+
   def test_exclude_multi
     tmux.send_keys %(seq 1000 | #{FZF} --multi --bind 'a:exclude-multi,b:reload(seq 1000),c:reload-sync(seq 1000)'), :Enter
 
