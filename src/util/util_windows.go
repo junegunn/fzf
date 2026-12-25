@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -63,7 +64,8 @@ func NewExecutor(withShell string) *Executor {
 	} else {
 		args = defaultArgs
 	}
-	return &Executor{shell: shell, shellType: shellType, args: args}
+	// Concurrent previews append their own command to these arguments.
+	return &Executor{shell: shell, shellType: shellType, args: slices.Clip(args)}
 }
 
 // ExecCommand executes the given command with $SHELL

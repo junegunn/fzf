@@ -4,6 +4,490 @@ require_relative 'lib/common'
 
 # Test cases for preview
 class TestPreview < TestInteractive
+  def test_preview2_split_and_environment
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo A-$FZF_PREVIEW_LINES-$FZF_PREVIEW_COLUMNS-{}' " \
+                   "--preview2 'echo B-$LINES-$COLUMNS-$FZF_PREVIEW_TOP-$FZF_PREVIEW_LEFT-{}' --preview2-window 30% " \
+                   "--bind 'd:change-preview-window(down)+refresh-preview+refresh-preview2,p:transform-prompt(echo $FZF_PREVIEW_COLUMNS/$FZF_PREVIEW2_COLUMNS)'", :Enter
+    tmux.until do |lines|
+      assert_includes lines[1], 'A-15-36-1'
+      assert_includes lines[18], 'B-5-36-18-42-1'
+    end
+    tmux.send_keys :d
+    tmux.until do |lines|
+      assert_includes lines[13], 'A-10-52-1'
+      assert_includes lines[13], 'B-10-20-13-58-1'
+    end
+    tmux.send_keys :p
+    tmux.until { |lines| assert lines.any_include?('52/20') }
+  end
+
+  def test_preview2_command_environment
+    assert tmux.resize(width: 80, height: 24)
+    command = 'echo $FZF_PREVIEW_LABEL/${FZF_PREVIEW_LINES-unset}/${FZF_PREVIEW2_LABEL-unset}/${FZF_PREVIEW2_LINES-unset}'
+    tmux.send_keys "seq 5 | FZF_PREVIEW_LINES=88 FZF_PREVIEW2_LABEL=outer FZF_PREVIEW2_LINES=99 #{FZF} " \
+                   "--preview '#{command}' --preview-label A --preview2 '#{command}' --preview2-label B --preview2-window 30% " \
+                   "--bind 's:hide-preview2+transform-prompt(#{command}),h:hide-preview+transform-prompt(#{command})'", :Enter
+    tmux.until do |lines|
+      assert_includes lines[1], 'A/15/unset/unset'
+      assert_includes lines[18], 'B/5/unset/unset'
+    end
+    tmux.send_keys :s
+    tmux.until { |lines| assert lines.any_include?('A/22/B/unset') }
+    tmux.send_keys :h
+    tmux.until { |lines| assert lines.any_include?('A/unset/B/unset') }
+  end
+
+  def test_preview2_follows_primary_layout
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST' --preview2 'echo SECOND' --preview-window 'right,50%,<35(down,50%)'", :Enter
+    tmux.until { |lines| assert_equal 42, lines[13]&.index('SECOND') }
+    assert tmux.resize(width: 60)
+    tmux.until do |lines|
+      assert_equal 2, lines[13]&.index('FIRST')
+      assert_equal 32, lines[13]&.index('SECOND')
+    end
+    assert tmux.resize(width: 80, height: 5)
+    tmux.until do |lines|
+      assert_equal 42, lines[1]&.index('FIRST')
+      refute lines.any_include?('SECOND')
+    end
+    assert tmux.resize(height: 24)
+    tmux.until { |lines| assert_equal 42, lines[13]&.index('SECOND') }
+  end
+
+  def test_preview2_line_borders
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --style minimal --preview 'echo FIRST' --preview2 'echo SECOND' " \
+                   "--bind 'space:change-preview-window(down|left|up)'", :Enter
+    divider = '─' * 39
+    side_by_side = 'FIRST'.ljust(40) + '│ SECOND'
+    tmux.until do |lines|
+      assert_equal '│ FIRST', lines[0]&.slice(40..)
+      assert_equal "├#{divider}", lines[12]&.slice(40..)
+      assert_equal '│ SECOND', lines[13]&.slice(40..)
+    end
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal "─#{divider}┬#{divider}", lines[12]
+      assert_equal side_by_side, lines[13]
+    end
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal "#{divider}┤", lines[12]&.slice(0, 40)
+      assert_equal '│', lines[13]&.slice(39)
+    end
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_equal "─#{divider}┴#{divider}", lines[11]
+      assert_equal side_by_side, lines[0]
+    end
+  end
+
+  def test_preview2_line_border_label_and_scrollbar
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST' --preview2 'seq 100' --preview-border line --preview2-border line " \
+                   "--preview-window up --preview2-label INITIAL --scrollbar '#' " \
+                   "--bind 'space:change-preview-window(down)+change-preview2-label(UPDATED)'", :Enter
+    tmux.until do |lines|
+      assert_includes lines[11].to_s, 'INITIAL'
+      assert_equal '┴', lines[11][40]
+      assert_equal '#', lines[0][79]
+    end
+    tmux.send_keys :Space
+    tmux.until do |lines|
+      assert_includes lines[12].to_s, 'UPDATED'
+      assert_equal '┬', lines[12][40]
+      assert_equal '─', lines[12][79]
+      assert_equal '#', lines[13]&.slice(79)
+    end
+  end
+
+  def test_preview2_left_mixed_borders
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST' --preview-window left,50%,border-none " \
+                   "--preview2 'echo SECOND' --preview2-border double --color list-bg:green,preview2-bg:red --bind 't:toggle-preview2'", :Enter
+    check_border = lambda do
+      tmux.until do |lines|
+        assert_includes lines[13], 'SECOND'
+        assert_equal '╗', lines[12][39]
+        assert_equal '║', lines[13][39]
+        assert_equal '╝', lines[23][39]
+        assert_equal [[0, 39, 'red'], [40, 79, 'green']], tmux.bg_ranges[13]
+      end
+    end
+    check_border.call
+    tmux.send_keys :t
+    tmux.until do |lines|
+      refute lines.any_include?('SECOND')
+      refute lines.any_include?('║')
+    end
+    tmux.send_keys :t
+    check_border.call
+  end
+
+  def test_preview2_resize_during_execute
+    assert tmux.resize(width: 80, height: 5)
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo FIRST-{}' --preview2 'echo SECOND-{}' " \
+                   "--bind 'x:execute(echo PAUSED; cat #{FIFONAME} >/dev/null)'", :Enter
+    tmux.until do |lines|
+      assert_includes lines[1], 'FIRST-1'
+      refute lines.any_include?('SECOND')
+    end
+    tmux.send_keys :x
+    tmux.until { |lines| assert lines.any_include?('PAUSED') }
+    assert tmux.resize(height: 24)
+    File.write(FIFONAME, 'resume')
+    tmux.until { |lines| assert_includes lines[13], 'SECOND-1' }
+  end
+
+  def test_preview_resize_during_execute
+    assert tmux.resize(width: 60, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo FIRST-{}' --preview-window 'right,50%,<33(hidden)' " \
+                   "--bind 'x:execute(echo PAUSED; cat #{FIFONAME} >/dev/null)'", :Enter
+    tmux.until do |lines|
+      assert_equal 5, lines.match_count
+      refute lines.any_include?('FIRST')
+    end
+    tmux.send_keys :x
+    tmux.until { |lines| assert lines.any_include?('PAUSED') }
+    assert tmux.resize(width: 90)
+    File.write(FIFONAME, 'resume')
+    tmux.until { |lines| assert_includes lines[1], 'FIRST-1' }
+  end
+
+  def test_preview2_visibility
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo A-{}' --preview2 'echo B-{}' --preview2-window hidden " \
+                   "--bind 'p:toggle-preview,s:show-preview2,h:hide-preview2,t:toggle-preview2'", :Enter
+    tmux.until do |lines|
+      assert lines.any_include?('A-1')
+      refute lines.any_include?('B-1')
+    end
+    tmux.send_keys :s
+    tmux.until { |lines| assert lines.any_include?('B-1') }
+    tmux.send_keys :p, :h, :Up
+    tmux.until do |lines|
+      assert_includes lines, '> 2'
+      refute lines.any_include?('A-')
+      refute lines.any_include?('B-')
+    end
+    tmux.send_keys :p
+    tmux.until do |lines|
+      assert lines.any_include?('A-2')
+      refute lines.any_include?('B-')
+    end
+    tmux.send_keys :t
+    tmux.until { |lines| assert lines.any_include?('B-2') }
+    tmux.send_keys :p, :Up, :p
+    tmux.until do |lines|
+      assert lines.any_include?('A-3')
+      assert lines.any_include?('B-3')
+    end
+  end
+
+  def test_preview2_action_without_secondary_command
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST-{}' " \
+                   "--bind 'x:toggle-preview2+transform-prompt(echo $FZF_ACTION/{fzf:action})'", :Enter
+    tmux.until { |lines| assert lines.any_include?('FIRST-1') }
+    tmux.send_keys :x
+    tmux.until { |lines| assert lines.any_include?('toggle-preview2/toggle-preview2') }
+  end
+
+  def test_preview2_requires_primary_window
+    tmux.send_keys "seq 5 | #{FZF} --preview2 'echo B-{} | tee -a #{tempname}' " \
+                   "--bind 's:show-preview2+preview2(echo ONCE),a:change-preview(echo A-{}),x:change-preview()'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :s, :Up
+    tmux.until { |lines| assert_includes lines, '> 2' }
+    refute_path_exists tempname
+    tmux.send_keys :a
+    tmux.until do |lines|
+      assert lines.any_include?('A-2')
+      assert lines.any_include?('B-2')
+    end
+    tmux.send_keys :x, :Up
+    tmux.until { |lines| assert_includes lines, '> 3' }
+    assert_equal %w[B-2], File.readlines(tempname, chomp: true)
+  end
+
+  def test_preview2_long_label
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST' --preview-window down --preview-label PRIMARY " \
+                   "--preview2 'echo SECOND' --preview2-window 10 --preview2-label #{'x' * 50} --preview2-label-pos 2", :Enter
+    tmux.until do |lines|
+      assert_includes lines[13], 'SECOND'
+      assert_includes lines[12], 'PRIMARY'
+      assert_equal 66, lines[12].index('x')
+      assert lines[12].end_with?('··')
+    end
+  end
+
+  def test_preview2_label_with_only_top_border
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST' --preview2 'seq 11' --preview2-border line " \
+                   "--preview2-label INITIAL --preview2-label-pos bottom --bind 'x:change-preview2-label(UPDATED)'", :Enter
+    tmux.until do |lines|
+      assert_includes lines[12], 'INITIAL'
+      assert lines[23].end_with?('11')
+    end
+    tmux.send_keys :x
+    tmux.until do |lines|
+      assert_includes lines[12], 'UPDATED'
+      assert lines[23].end_with?('11')
+    end
+  end
+
+  def test_preview2_command_and_label
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo A-{} >> #{tempname}; echo FIRST' --preview-label Alpha " \
+                   "--preview2 'echo B-{}' --preview2-label Beta " \
+                   "--bind 'p:preview2(echo ONCE),r:refresh-preview2,c:change-preview2(echo NEW-{})+transform-preview2-label(echo Label-{}),w:change-preview2-window(25%|50%)'", :Enter
+    tmux.until do |lines|
+      assert_includes lines[1], 'FIRST'
+      assert_includes lines[12], 'Beta'
+      assert_includes lines[13], 'B-1'
+    end
+    tmux.send_keys :p
+    tmux.until { |lines| assert_includes lines[13], 'ONCE' }
+    tmux.send_keys :r
+    tmux.until { |lines| assert_includes lines[13], 'B-1' }
+    tmux.send_keys :c, :w
+    tmux.until do |lines|
+      assert_includes lines[0], 'Alpha'
+      assert_includes lines[18], 'Label-1'
+      assert_includes lines[19], 'NEW-1'
+    end
+    tmux.send_keys :w
+    tmux.until { |lines| assert_includes lines[13], 'NEW-1' }
+    assert_equal %w[A-1], File.readlines(tempname, chomp: true)
+  end
+
+  def test_preview2_one_off
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --bind 'p:preview2(echo ONCE),t:toggle-preview,s:toggle-preview2'", :Enter
+    tmux.until { |lines| assert_includes lines[20], ' 20 ' }
+    tmux.send_keys :p
+    tmux.until { |lines| assert_includes lines[13], 'ONCE' }
+    tmux.send_keys :s
+    tmux.until { |lines| assert_includes lines[20], ' 20 ' }
+    tmux.send_keys :p
+    tmux.until { |lines| assert_includes lines[13], 'ONCE' }
+    tmux.send_keys :t, :Up, :t
+    tmux.until { |lines| assert_includes lines[20], ' 20 ' }
+  end
+
+  def test_preview2_one_off_dimensions
+    assert tmux.resize(width: 80, height: 24)
+    command = 'echo size=$FZF_PREVIEW_LINES/$FZF_PREVIEW_COLUMNS'
+    tmux.send_keys "seq 5 | #{FZF} --bind 'x:preview(#{command})+preview2(#{command}),h:hide-preview,d:change-preview-window(down)'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :x
+    tmux.until do |lines|
+      assert_includes lines[1], 'size=10/36'
+      assert_includes lines[13], 'size=10/36'
+    end
+    tmux.send_keys :h, :d, :x
+    tmux.until { |lines| assert_equal 2, lines[13].to_s.scan('size=10/36').length }
+  end
+
+  def test_preview2_zero_size
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'seq 100' --preview2 'echo B-{} | tee -a #{tempname}' " \
+                   "--preview2-window 0 --bind 'w:change-preview2-window(50%|0),t:toggle-preview2'", :Enter
+    wait { assert_path_exists tempname }
+    tmux.until { |lines| assert_includes lines[20], ' 20 ' }
+    tmux.send_keys :w
+    tmux.until { |lines| assert_includes lines[13], 'B-1' }
+    tmux.send_keys :w, :t, :Up
+    tmux.until { |lines| assert lines.any_include?('> 2') }
+    tmux.send_keys :t
+    wait { assert_equal %w[B-1 B-2], File.readlines(tempname, chomp: true) }
+  end
+
+  def test_preview2_zero_primary
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo A-{} | tee -a #{tempname}' --preview-window 0 " \
+                   "--preview2 'echo B-{} | tee -a #{tempname}' --bind 'w:change-preview-window(50%|0),s:show-preview2'", :Enter
+    wait { assert_path_exists tempname }
+    tmux.send_keys :s, :Up
+    wait { assert_equal %w[A-1 A-2], File.readlines(tempname, chomp: true) }
+    tmux.send_keys :w
+    tmux.until do |lines|
+      assert lines.any_include?('A-2')
+      assert lines.any_include?('B-2')
+    end
+    tmux.send_keys :w, :Up
+    wait { assert_equal %w[A-1 A-2 B-2 A-3], File.readlines(tempname, chomp: true) }
+  end
+
+  def test_preview2_dynamic_command
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --preview2-window 3 --preview2-border double " \
+                   "--bind 'b:change-preview2(echo B-{}),l:bg-transform-preview2-label(echo LABEL-{}),x:change-preview2()'", :Enter
+    tmux.until { |lines| assert_includes lines[20], ' 20 ' }
+    tmux.send_keys :b, :l
+    tmux.until do |lines|
+      assert_includes lines[19], 'LABEL-1'
+      assert_includes lines[20], '║ B-1'
+    end
+    tmux.send_keys :x
+    tmux.until { |lines| assert_includes lines[20], ' 20 ' }
+  end
+
+  def test_preview2_wrap_and_follow
+    assert tmux.resize(width: 80, height: 24)
+    text = ('x' * 36) + 'END'
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo #{text}' --preview2 'seq 20; echo #{text}' " \
+                   "--preview2-window follow --preview2-wrap-sign ZZ --bind 'w:toggle-preview2-wrap,h:hide-preview2'", :Enter
+    tmux.until { |lines| assert_includes lines[21], ' 20 ' }
+    tmux.send_keys :w
+    tmux.until do |lines|
+      assert_includes lines[1], 'x' * 36
+      refute_includes lines[2], 'END'
+      assert_includes lines[20], ' 20 '
+      assert_includes lines[22], 'ZZEND'
+    end
+    tmux.send_keys :h
+    tmux.until { |lines| refute lines.any_include?('END') }
+  end
+
+  def test_preview2_disable_follow_while_shrinking
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST' --preview2 'seq 100' --preview2-window follow " \
+                   "--bind 'n:change-preview2-window(25%,nofollow),f:change-preview2-window(25%,follow)'", :Enter
+    tmux.until { |lines| assert_includes lines[13], ' 91/100 ' }
+    # Apply nofollow before resizing so the first visible line stays put.
+    tmux.send_keys :n
+    tmux.until { |lines| assert_includes lines[19], ' 91/100 ' }
+    tmux.send_keys :f
+    tmux.until { |lines| assert_includes lines[19], ' 97/100 ' }
+  end
+
+  def test_preview2_cancel_before_activation
+    # With --sync, the preview workers start after the start binding.
+    # Use transform so the hide action runs after the one-off preview.
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo FIRST' --preview2 'echo LIVE | tee -a #{tempname}' " \
+                   "--bind 'start:preview2(echo CANCELED >> #{tempname})+transform(echo hide-preview2),s:show-preview2'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :s
+    tmux.until { |lines| assert lines.any_include?('LIVE') }
+    assert_equal %w[LIVE], File.readlines(tempname, chomp: true)
+  end
+
+  def test_preview2_late_output_after_hide
+    preview = "echo {} >> #{tempname}; if [ {} = 1 ]; then sleep 0.35; echo OLD; else cat #{FIFONAME}; fi"
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo A-{}' --preview2 '#{preview}' --bind 't:toggle-preview2'", :Enter
+    wait { assert_path_exists tempname }
+    tmux.send_keys :t, :Up, :t
+    # The first command may finish during the cancellation grace period.
+    # The second one starts after it finishes and waits for our input.
+    wait { assert_equal %w[1 2], File.readlines(tempname, chomp: true) }
+    tmux.until do |lines|
+      assert lines.any_include?('A-2')
+      refute lines.any_include?('OLD')
+    end
+    File.write(FIFONAME, 'NEW')
+    tmux.until { |lines| assert lines.any_include?('NEW') }
+  end
+
+  def test_preview2_streaming
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo FIRST-{}; cat #{FIFONAME}' --preview2 'echo SECOND-{}'", :Enter
+    tmux.until do |lines|
+      assert lines.any_include?('FIRST-1')
+      assert lines.any_include?('SECOND-1')
+    end
+    tmux.send_keys :Up
+    tmux.until do |lines|
+      assert lines.any_include?('FIRST-2')
+      assert lines.any_include?('SECOND-2')
+    end
+    File.write(FIFONAME, 'END')
+    tmux.until { |lines| assert lines.any_include?('END') }
+  end
+
+  def test_preview2_wait
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo A-{q}-{}' --preview2 'echo B-{q}-{*}' " \
+                   "--bind 'a:change-query(3)+wait+refresh-preview+refresh-preview2'", :Enter
+    tmux.until { |lines| assert lines.any_include?('B--1 2 3 4 5') }
+    tmux.send_keys :a
+    tmux.until do |lines|
+      assert lines.any_include?('A-3-3')
+      assert lines.any_include?('B-3-3')
+    end
+  end
+
+  def test_preview2_scroll
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --preview2 'seq 100' --preview2-window '+14,~1' " \
+                   "--bind 'a:preview-down,b:preview2-down,c:preview2-bottom,t:preview2-top'", :Enter
+    tmux.until { |lines| assert_includes lines[13], ' 14/100 ' }
+    tmux.send_keys :b
+    tmux.until do |lines|
+      assert_includes lines[1], ' 1/100 '
+      assert_includes lines[13], ' 15/100 '
+      assert_includes lines[14], ' 15 '
+    end
+    tmux.send_keys :a, :c
+    tmux.until do |lines|
+      assert_includes lines[1], ' 2/100 '
+      assert_includes lines[22], ' 100 '
+    end
+    tmux.send_keys :t
+    tmux.until { |lines| assert_includes lines[14], ' 2 ' }
+  end
+
+  def test_preview2_scrollbar
+    assert tmux.resize(width: 80, height: 24)
+    [%w[L L L], %w[LP P P], %w[LP┃ P ┃]].each do |chars, primary, secondary|
+      tmux.send_keys "seq 100 | #{FZF} --scrollbar=#{chars} --preview 'seq 100' --preview2 'seq 100'", :Enter
+      tmux.until do |lines|
+        assert_equal 100, lines.match_count
+        assert_includes lines[21], 'L'
+        assert_equal primary, lines[1][78]
+        assert_equal secondary, lines[13][78]
+      end
+      tmux.send_keys :Enter
+      tmux.until { |lines| assert_equal '1', lines.last }
+    end
+  end
+
+  def test_preview2_mouse
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'seq 100' --preview2 'seq 100' --scrollbar '|' --bind 'preview2-scroll-down:preview2-page-down'", :Enter
+    tmux.until { |lines| assert_includes lines[13], ' 1/100' }
+    tmux.send_mouse("\e[<65;56;16M")
+    tmux.until do |lines|
+      assert_includes lines[1], ' 1/100'
+      assert_includes lines[13], ' 11/100'
+    end
+    tmux.drag(55, 19, 55, 17)
+    tmux.until { |lines| assert_includes lines[13], ' 13/100' }
+    tmux.click(79, 23)
+    tmux.until do |lines|
+      assert_includes lines[1], ' 1/100'
+      assert_includes lines[22], ' 100 '
+    end
+  end
+
+  def test_preview2_drag_dividers
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST' --preview2 'echo SECOND' --bind 'd:change-preview-window(down)'", :Enter
+    tmux.until { |lines| assert_equal 42, lines[13]&.index('SECOND') }
+    tmux.drag(60, 13, 60, 17)
+    tmux.until { |lines| assert_equal 42, lines[17]&.index('SECOND') }
+    tmux.drag(41, 19, 47, 19)
+    tmux.until do |lines|
+      assert_equal 48, lines[1]&.index('FIRST')
+      assert_equal 48, lines[17]&.index('SECOND')
+    end
+    tmux.send_keys :d
+    tmux.until { |lines| assert_equal 42, lines[13]&.index('SECOND') }
+    tmux.drag(41, 18, 51, 18)
+    tmux.until do |lines|
+      assert_equal 2, lines[13]&.index('FIRST')
+      assert_equal 52, lines[13]&.index('SECOND')
+    end
+  end
+
   def test_preview
     tmux.send_keys %(seq 1000 | sed s/^2$// | #{FZF} -m --preview 'sleep 0.2; echo {{}-{+}}' --bind ?:toggle-preview), :Enter
     tmux.until { |lines| assert_includes lines[1], ' {1-1} ' }
@@ -458,6 +942,19 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[1], ' foo barbar00 ' }
     tmux.send_keys :BTab
     tmux.until { |lines| assert_includes lines[1], ' foo barbar foobarfoo0101 ' }
+  end
+
+  def test_preview_file_cleanup_on_start_failure
+    Dir.mktmpdir do |dir|
+      assert tmux.resize(width: 80, height: 24)
+      tmux.send_keys "seq 5 | TMPDIR=#{dir.shellescape} #{FZF} --sync --with-shell '/no-such-shell -c' " \
+                     "--preview 'cat {f}' --preview2 'cat {+f}'", :Enter
+      tmux.until do |lines|
+        assert_includes lines[1], 'no-such-shell'
+        assert_includes lines[13], 'no-such-shell'
+        assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
+      end
+    end
   end
 
   def test_preview_file_quoting
@@ -2639,6 +3136,21 @@ class TestPreview < TestInteractive
       assert_equal 1, lines.match_count
       assert_equal(2, lines.count { |line| line.include?('│ 1 │') })
       assert_equal(0, lines.count { |line| line.include?('│ h') })
+    end
+  end
+
+  def test_preview_toggle_before_first_output
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 40 | sed 's/^/#{'x' * 70}/' | #{FZF} --scrollbar '|' --preview 'cat #{FIFONAME}' " \
+                   "--preview-window left,50%,border-none,hidden --bind 'p:toggle-preview'", :Enter
+    2.times do
+      tmux.until do |lines|
+        assert_equal 40, lines.match_count
+        assert_equal 'x', lines[1][39]
+      end
+      tmux.send_keys :p
+      tmux.until { |lines| assert_equal ' ' * 41, lines[1]&.slice(0, 41) }
+      tmux.send_keys :p
     end
   end
 

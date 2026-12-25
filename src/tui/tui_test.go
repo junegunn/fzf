@@ -2,6 +2,26 @@ package tui
 
 import "testing"
 
+func TestPreview2Scrollbar(t *testing.T) {
+	for _, tc := range []struct {
+		border, scrollbar, want ColorAttr
+	}{
+		{NewColorAttr(), NewColorAttr(), ColorAttr{colRed, Dim}},
+		{ColorAttr{colUndefined, Underline}, NewColorAttr(), ColorAttr{colGreen, Underline}},
+		{ColorAttr{colBlue, AttrUndefined}, NewColorAttr(), ColorAttr{colBlue, Dim}},
+		{ColorAttr{colBlue, Dim}, ColorAttr{colRed, Underline}, ColorAttr{colRed, Underline}},
+	} {
+		theme := *EmptyTheme
+		theme.PreviewBorder = ColorAttr{colGreen, Dim}
+		theme.PreviewScrollbar = ColorAttr{colRed, Dim}
+		theme.Preview2Border, theme.Preview2Scrollbar = tc.border, tc.scrollbar
+		InitTheme(&theme, Dark256, false, false, false, false, false, false)
+		if got := theme.Preview2Scrollbar; got != tc.want {
+			t.Errorf("border %v, scrollbar %v: got %v, want %v", tc.border, tc.scrollbar, got, tc.want)
+		}
+	}
+}
+
 func TestWrapLine(t *testing.T) {
 	// Basic wrapping
 	lines := WrapLine("hello world", 0, 7, 8, 2)

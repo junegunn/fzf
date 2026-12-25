@@ -751,6 +751,8 @@ func (r *FullscreenRenderer) NewWindow(top int, left int, width int, height int,
 		normal = ColInput
 	case WindowPreview:
 		normal = ColPreview
+	case WindowPreview2:
+		normal = ColPreview2
 	}
 	w := &TcellWindow{
 		color:       r.theme.Colored,

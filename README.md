@@ -1043,6 +1043,17 @@ fzf --height 40% --layout reverse --info inline --border \
     --color 'fg:#bbccdd,fg+:#ddeeff,bg:#334455,preview-bg:#223344,border:#778899'
 ```
 
+Since 0.77.0, you can use `--preview2` to display two previews at once. The
+windows share the preview area equally by default. In this example,
+`--preview2-window 30%` reserves the bottom 30% for the file's commit history
+and shows its contents above.
+
+```bash
+git ls-files | fzf --preview 'bat --color=always {}' \
+    --preview2 'git log --oneline --color=always -- {}' \
+    --preview2-window 30%
+```
+
 See the man page (`man fzf`) for the full list of options.
 
 More advanced examples can be found [here](https://github.com/junegunn/fzf/blob/master/ADVANCED.md).

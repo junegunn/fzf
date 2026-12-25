@@ -193,6 +193,12 @@ _fzf_opts_completion() {
     --preview-label
     --preview-label-pos
     --preview-window
+    --preview2
+    --preview2-border
+    --preview2-label
+    --preview2-label-pos
+    --preview2-window
+    --preview2-wrap-sign
     --print-query
     --print0
     --prompt
@@ -263,7 +269,11 @@ _fzf_opts_completion() {
       COMPREPLY=($(compgen -W "default minimal full" -- "$cur"))
       return 0
       ;;
-    --preview-window)
+    --preview-window | --preview2-window)
+      local positions=''
+      if [[ $prev == --preview-window ]]; then
+        positions='up top down bottom left right next'
+      fi
       COMPREPLY=($(compgen -W "
       default
       hidden
@@ -273,10 +283,7 @@ _fzf_opts_completion() {
       nowrap
       cycle
       nocycle
-      up top
-      down bottom
-      left
-      right
+      $positions
       rounded border border-rounded
       border-line
       sharp border-sharp
@@ -297,11 +304,11 @@ _fzf_opts_completion() {
       noinfo" -- "$cur"))
       return 0
       ;;
-    --border | --list-border | --header-border | --header-lines-border | --footer-border | --input-border | --preview-border)
+    --border | --list-border | --header-border | --header-lines-border | --footer-border | --input-border | --preview-border | --preview2-border)
       COMPREPLY=($(compgen -W "line rounded sharp bold block thinblock double horizontal vertical top bottom left right none" -- "$cur"))
       return 0
       ;;
-    --border-label-pos | --preview-label-pos | --list-label-pos | --header-label-pos | --footer-label-pos | --input-label-pos)
+    --border-label-pos | --preview-label-pos | --preview2-label-pos | --list-label-pos | --header-label-pos | --footer-label-pos | --input-label-pos)
       COMPREPLY=($(compgen -W "center bottom top" -- "$cur"))
       return 0
       ;;

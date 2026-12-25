@@ -209,6 +209,8 @@ const (
 	SScrollDown
 	PreviewScrollUp
 	PreviewScrollDown
+	Preview2ScrollUp
+	Preview2ScrollDown
 
 	// Synthetic / non-user events. Everything from Invalid onward is
 	// either internally generated or a state-change notification, not
@@ -540,6 +542,12 @@ type ColorTheme struct {
 	GapLine          ColorAttr
 	NthCurrentAttr   Attr // raw current-fg attr (before fg merge) for nth overlay
 	NthSelectedAttr  Attr // raw selected-fg attr (before ListFg inherit) for nth overlay
+
+	Preview2Fg        ColorAttr
+	Preview2Bg        ColorAttr
+	Preview2Border    ColorAttr
+	Preview2Label     ColorAttr
+	Preview2Scrollbar ColorAttr
 }
 
 type Event struct {
@@ -609,11 +617,17 @@ const (
 	BorderRight
 	BorderInline
 	BorderDashed
+	// Continue a separator along the named edge and join a divider to it.
+	BorderJoinLeft   // ├
+	BorderJoinRight  // ┤
+	BorderJoinTop    // ┬
+	BorderJoinBottom // ┴
 )
 
 func (s BorderShape) HasLeft() bool {
 	switch s {
-	case BorderNone, BorderPhantom, BorderLine, BorderInline, BorderRight, BorderTop, BorderBottom, BorderHorizontal: // No Left
+	case BorderNone, BorderPhantom, BorderLine, BorderInline,
+		BorderRight, BorderTop, BorderBottom, BorderHorizontal, BorderJoinRight:
 		return false
 	}
 	return true
@@ -621,7 +635,8 @@ func (s BorderShape) HasLeft() bool {
 
 func (s BorderShape) HasRight() bool {
 	switch s {
-	case BorderNone, BorderPhantom, BorderLine, BorderInline, BorderLeft, BorderTop, BorderBottom, BorderHorizontal: // No right
+	case BorderNone, BorderPhantom, BorderLine, BorderInline,
+		BorderLeft, BorderTop, BorderBottom, BorderHorizontal, BorderJoinLeft, BorderJoinTop, BorderJoinBottom:
 		return false
 	}
 	return true
@@ -629,7 +644,8 @@ func (s BorderShape) HasRight() bool {
 
 func (s BorderShape) HasTop() bool {
 	switch s {
-	case BorderNone, BorderPhantom, BorderLine, BorderInline, BorderLeft, BorderRight, BorderBottom, BorderVertical: // No top
+	case BorderNone, BorderPhantom, BorderLine, BorderInline,
+		BorderLeft, BorderRight, BorderBottom, BorderVertical, BorderJoinBottom:
 		return false
 	}
 	return true
@@ -637,7 +653,8 @@ func (s BorderShape) HasTop() bool {
 
 func (s BorderShape) HasBottom() bool {
 	switch s {
-	case BorderNone, BorderPhantom, BorderLine, BorderInline, BorderLeft, BorderRight, BorderTop, BorderVertical: // No bottom
+	case BorderNone, BorderPhantom, BorderLine, BorderInline,
+		BorderLeft, BorderRight, BorderTop, BorderVertical, BorderJoinLeft, BorderJoinRight, BorderJoinTop:
 		return false
 	}
 	return true
@@ -790,7 +807,7 @@ func MakeBorderStyle(shape BorderShape, unicode bool) BorderStyle {
 			rightMid:    '┤',
 		}
 	}
-	return BorderStyle{
+	style := BorderStyle{
 		shape:       shape,
 		top:         '─',
 		bottom:      '─',
@@ -803,6 +820,17 @@ func MakeBorderStyle(shape BorderShape, unicode bool) BorderStyle {
 		leftMid:     '├',
 		rightMid:    '┤',
 	}
+	switch shape {
+	case BorderJoinLeft:
+		style.topLeft = '├'
+	case BorderJoinRight:
+		style.topRight = '┤'
+	case BorderJoinTop:
+		style.topLeft = '┬'
+	case BorderJoinBottom:
+		style.bottomLeft = '┴'
+	}
+	return style
 }
 
 type TermSize struct {
@@ -821,6 +849,7 @@ const (
 	WindowInput
 	WindowHeader
 	WindowFooter
+	WindowPreview2
 )
 
 // BorderColor returns the ColorPair used to draw borders for the given WindowType.
@@ -836,6 +865,8 @@ func BorderColor(wt WindowType) ColorPair {
 		return ColFooterBorder
 	case WindowPreview:
 		return ColPreviewBorder
+	case WindowPreview2:
+		return ColPreview2Border
 	}
 	return ColBorder
 }
@@ -993,6 +1024,11 @@ var (
 	ColPreviewLabel         ColorPair
 	ColPreviewScrollbar     ColorPair
 	ColPreviewSpinner       ColorPair
+	ColPreview2             ColorPair
+	ColPreview2Border       ColorPair
+	ColPreview2Label        ColorPair
+	ColPreview2Scrollbar    ColorPair
+	ColPreview2Spinner      ColorPair
 	ColListBorder           ColorPair
 	ColListLabel            ColorPair
 	ColInputBorder          ColorPair
@@ -1056,6 +1092,12 @@ func init() {
 		GapLine:          undefined,
 		Nth:              undefined,
 		Nomatch:          undefined,
+
+		Preview2Fg:        undefined,
+		Preview2Bg:        undefined,
+		Preview2Border:    undefined,
+		Preview2Label:     undefined,
+		Preview2Scrollbar: undefined,
 	}
 
 	EmptyTheme = &ColorTheme{
@@ -1107,6 +1149,12 @@ func init() {
 		GapLine:          undefined,
 		Nth:              undefined,
 		Nomatch:          undefined,
+
+		Preview2Fg:        undefined,
+		Preview2Bg:        undefined,
+		Preview2Border:    undefined,
+		Preview2Label:     undefined,
+		Preview2Scrollbar: undefined,
 	}
 
 	Default16 = &ColorTheme{
@@ -1158,6 +1206,12 @@ func init() {
 		GapLine:          undefined,
 		Nth:              undefined,
 		Nomatch:          undefined,
+
+		Preview2Fg:        undefined,
+		Preview2Bg:        undefined,
+		Preview2Border:    undefined,
+		Preview2Label:     undefined,
+		Preview2Scrollbar: undefined,
 	}
 
 	Dark256 = &ColorTheme{
@@ -1209,6 +1263,12 @@ func init() {
 		GapLine:          undefined,
 		Nth:              undefined,
 		Nomatch:          undefined,
+
+		Preview2Fg:        undefined,
+		Preview2Bg:        undefined,
+		Preview2Border:    undefined,
+		Preview2Label:     undefined,
+		Preview2Scrollbar: undefined,
 	}
 
 	Light256 = &ColorTheme{
@@ -1260,6 +1320,12 @@ func init() {
 		GapLine:          undefined,
 		Nth:              undefined,
 		Nomatch:          undefined,
+
+		Preview2Fg:        undefined,
+		Preview2Bg:        undefined,
+		Preview2Border:    undefined,
+		Preview2Label:     undefined,
+		Preview2Scrollbar: undefined,
 	}
 }
 
@@ -1340,6 +1406,7 @@ func InitTheme(theme *ColorTheme, baseTheme *ColorTheme, boldify bool, forceBlac
 	undefined := NewColorAttr()
 	scrollbarDefined := theme.Scrollbar != undefined
 	previewBorderDefined := theme.PreviewBorder != undefined
+	preview2BorderDefined := theme.Preview2Border != undefined
 
 	theme.NthSelectedAttr = theme.SelectedFg.Attr
 	theme.SelectedFg = theme.ListFg.Merge(theme.SelectedFg)
@@ -1382,6 +1449,17 @@ func InitTheme(theme *ColorTheme, baseTheme *ColorTheme, boldify bool, forceBlac
 		theme.PreviewScrollbar = o(theme.Scrollbar, theme.PreviewScrollbar)
 	} else {
 		theme.PreviewScrollbar = o(theme.PreviewBorder, theme.PreviewScrollbar)
+	}
+	// Secondary colors inherit their primary counterparts. An explicit
+	// border also supplies the default scrollbar color, as on the primary.
+	theme.Preview2Fg = o(theme.PreviewFg, theme.Preview2Fg)
+	theme.Preview2Bg = o(theme.PreviewBg, theme.Preview2Bg)
+	theme.Preview2Label = o(theme.PreviewLabel, theme.Preview2Label)
+	theme.Preview2Border = o(theme.PreviewBorder, theme.Preview2Border)
+	if preview2BorderDefined {
+		theme.Preview2Scrollbar = o(theme.Preview2Border, theme.Preview2Scrollbar)
+	} else {
+		theme.Preview2Scrollbar = o(theme.PreviewScrollbar, theme.Preview2Scrollbar)
 	}
 	if hasInputWindow {
 		theme.InputBg = o(theme.Bg, theme.InputBg)
@@ -1468,6 +1546,11 @@ func initPalette(theme *ColorTheme) {
 	ColPreviewBorder = pair(theme.PreviewBorder, theme.PreviewBg)
 	ColPreviewScrollbar = pair(theme.PreviewScrollbar, theme.PreviewBg)
 	ColPreviewSpinner = pair(theme.Spinner, theme.PreviewBg)
+	ColPreview2Label = pair(theme.Preview2Label, theme.Preview2Bg)
+	ColPreview2 = pair(theme.Preview2Fg, theme.Preview2Bg)
+	ColPreview2Border = pair(theme.Preview2Border, theme.Preview2Bg)
+	ColPreview2Scrollbar = pair(theme.Preview2Scrollbar, theme.Preview2Bg)
+	ColPreview2Spinner = pair(theme.Spinner, theme.Preview2Bg)
 	ColListLabel = pair(theme.ListLabel, theme.ListBg)
 	ColListBorder = pair(theme.ListBorder, theme.ListBg)
 	ColInputBorder = pair(theme.InputBorder, theme.InputBg)

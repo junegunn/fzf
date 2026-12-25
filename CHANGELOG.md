@@ -1,8 +1,16 @@
 CHANGELOG
 =========
 
-0.76.1
+0.77.0
 ------
+- Added `--preview2` to run a second preview command alongside `--preview`
+    - The two windows share the preview area equally by default. Use `--preview2-window` to adjust the split.
+      ```sh
+      git ls-files | fzf --preview 'cat {}' --preview2 'git log --oneline -- {}' --preview2-window 30%
+      ```
+    - The secondary window sits below the primary one for left and right previews, and to its right for up, down, and next.
+    - Preview actions have secondary counterparts, such as `toggle-preview2`, `refresh-preview2`, and `preview2-down`.
+    - `--scrollbar` accepts an optional third character for the secondary preview.
 - Fixed spaces before an image in the preview window being ignored, e.g. with `chafa --align hcenter` (#4984)
     - The image is moved left if needed, so that it stays inside the preview window
     - To center an image with chafa in a preview window narrower than the terminal, set `--view-size` to the size of the preview window

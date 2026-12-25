@@ -124,8 +124,8 @@ Usage: fzf [options]
                              3 elements for top, middle, and bottom (default: '╻┃╹')
     --ellipsis=STR           Ellipsis to show when line is truncated (default: '··')
     --tabstop=SPACES         Number of spaces for a tab character (default: 8)
-    --scrollbar[=C1[C2]]     Scrollbar character(s)
-                             (each for list section and preview window)
+    --scrollbar[=C1[C2[C3]]] Scrollbar characters for the list, preview, and
+                             secondary preview (last character repeats)
     --no-scrollbar           Hide scrollbar
     --list-border[=STYLE]    Draw border around the list section
                              [rounded|sharp|bold|block|thinblock|double|dashed|horizontal|vertical|
@@ -174,6 +174,14 @@ Usage: fzf [options]
     --preview-label-pos=N    Same as --border-label and --border-label-pos,
                              but for preview window
     --preview-wrap-sign=STR  Indicator for wrapped lines in the preview window
+
+    --preview2=COMMAND       Secondary preview below or to the right of the first
+    --preview2-window=OPT    Share of the preview area (default: 50%), plus
+                             --preview-window options except position and threshold
+    --preview2-border[=STYLE]
+    --preview2-label=LABEL
+    --preview2-label-pos=N
+    --preview2-wrap-sign=STR Same as for the primary preview
 
   HEADER
     --header=STR             String to print as header
@@ -608,6 +616,7 @@ type Options struct {
 	WrapWord          bool
 	WrapSign          *string
 	PreviewWrapSign   *string
+	Preview2WrapSign  *string
 	MultiLine         bool
 	CursorLine        bool
 	KeepRight         bool
@@ -635,6 +644,7 @@ type Options struct {
 	Expect            map[tui.Event]string
 	Keymap            map[tui.Event][]*action
 	Preview           previewOpts
+	Preview2          previewOpts
 	PrintQuery        bool
 	ReadZero          bool
 	Printer           func(string)
@@ -664,6 +674,7 @@ type Options struct {
 	BorderLabel       labelOpts
 	ListLabel         labelOpts
 	PreviewLabel      labelOpts
+	Preview2Label     labelOpts
 	Unicode           bool
 	Ambidouble        bool
 	Tabstop           int
@@ -770,6 +781,7 @@ func defaultOptions() *Options {
 		Expect:       make(map[tui.Event]string),
 		Keymap:       make(map[tui.Event][]*action),
 		Preview:      defaultPreviewOpts(""),
+		Preview2:     defaultPreviewOpts(""),
 		PrintQuery:   false,
 		ReadZero:     false,
 		Printer:      func(str string) { fmt.Println(str) },
@@ -1241,6 +1253,10 @@ func parseKeyChords(str string, message string) (map[tui.Event]string, []tui.Eve
 			add(tui.SScrollUp)
 		case "shift-scroll-down":
 			add(tui.SScrollDown)
+		case "preview2-scroll-up":
+			add(tui.Preview2ScrollUp)
+		case "preview2-scroll-down":
+			add(tui.Preview2ScrollDown)
 		case "preview-scroll-up":
 			add(tui.PreviewScrollUp)
 		case "preview-scroll-down":
@@ -1525,8 +1541,12 @@ func parseTheme(defaultTheme *tui.ColorTheme, str string) (*tui.ColorTheme, *tui
 				mergeAttr(&theme.ListBg)
 			case "preview-fg":
 				mergeAttr(&theme.PreviewFg)
+			case "preview2-fg":
+				mergeAttr(&theme.Preview2Fg)
 			case "preview-bg":
 				mergeAttr(&theme.PreviewBg)
+			case "preview2-bg":
+				mergeAttr(&theme.Preview2Bg)
 			case "current-fg", "fg+":
 				mergeAttr(&theme.Current)
 			case "current-bg", "bg+":
@@ -1555,12 +1575,16 @@ func parseTheme(defaultTheme *tui.ColorTheme, str string) (*tui.ColorTheme, *tui
 				mergeAttr(&theme.Border)
 			case "preview-border":
 				mergeAttr(&theme.PreviewBorder)
+			case "preview2-border":
+				mergeAttr(&theme.Preview2Border)
 			case "separator":
 				mergeAttr(&theme.Separator)
 			case "scrollbar":
 				mergeAttr(&theme.Scrollbar)
 			case "preview-scrollbar":
 				mergeAttr(&theme.PreviewScrollbar)
+			case "preview2-scrollbar":
+				mergeAttr(&theme.Preview2Scrollbar)
 			case "label":
 				mergeAttr(&theme.BorderLabel)
 			case "list-label":
@@ -1569,6 +1593,8 @@ func parseTheme(defaultTheme *tui.ColorTheme, str string) (*tui.ColorTheme, *tui
 				mergeAttr(&theme.ListBorder)
 			case "preview-label":
 				mergeAttr(&theme.PreviewLabel)
+			case "preview2-label":
+				mergeAttr(&theme.Preview2Label)
 			case "prompt":
 				mergeAttr(&theme.Prompt)
 			case "input-bg":
@@ -1656,9 +1682,9 @@ const (
 
 func init() {
 	argActionRegexp = regexp.MustCompile(
-		`(?si)[:+](become|execute(?:-multi|-silent)?|reload(?:-sync)?|preview|(?:change|bg-transform|transform)-(?:query|prompt|(?:border|list|preview|input|header|footer)-label|header-lines|header|footer|search|with-nth|nth|pointer|ghost|info-command)|bg-transform|transform|change-(?:preview-window|preview|multi)|(?:re|un|toggle-)bind|pos|put|print|search|trigger)`)
+		`(?si)[:+](become|execute(?:-multi|-silent)?|reload(?:-sync)?|preview2?|(?:change|bg-transform|transform)-(?:query|prompt|(?:border|list|preview2?|input|header|footer)-label|header-lines|header|footer|search|with-nth|nth|pointer|ghost|info-command)|bg-transform|transform|change-(?:preview2?-window|preview2?|multi)|(?:re|un|toggle-)bind|pos|put|print|search|trigger)`)
 	splitRegexp = regexp.MustCompile("[,:]+")
-	actionNameRegexp = regexp.MustCompile("(?i)^[a-z-]+")
+	actionNameRegexp = regexp.MustCompile("(?i)^[a-z2-]+")
 }
 
 func maskActionContents(action string) string {
@@ -1742,6 +1768,12 @@ func parseActionList(masked string, original string, prevActions []*action, putA
 	for specIndex, spec := range originalStrings {
 		spec = prevSpec + spec
 		specLower := strings.ToLower(spec)
+		// Normalize only the action name. Arguments may themselves contain
+		// preview2 commands or nested action lists.
+		secondary := strings.Contains(actionNameRegexp.FindString(specLower), "preview2")
+		if secondary {
+			specLower = strings.Replace(specLower, "preview2", "preview", 1)
+		}
 		switch specLower {
 		case "ignore":
 			appendAction(actIgnore)
@@ -1989,12 +2021,15 @@ func parseActionList(masked string, original string, prevActions []*action, putA
 					opts := previewOpts{}
 					for _, arg := range strings.Split(actionArg, "|") {
 						// Make sure that each expression is valid
-						if err := parsePreviewWindowImpl(&opts, arg); err != nil {
+						if err := parsePreviewWindow(&opts, arg, secondary); err != nil {
 							return nil, err
 						}
 					}
 				}
 			}
+		}
+		if secondary {
+			actions[len(actions)-1].preview2 = true
 		}
 		prevSpec = ""
 	}
@@ -2307,11 +2342,7 @@ func parseInfoStyle(str string) (infoStyle, string, error) {
 	return infoDefault, "", errors.New("invalid info style (expected: default|right|hidden|inline[-right][:PREFIX])")
 }
 
-func parsePreviewWindow(opts *previewOpts, input string) error {
-	return parsePreviewWindowImpl(opts, input)
-}
-
-func parsePreviewWindowImpl(opts *previewOpts, input string) error {
+func parsePreviewWindow(opts *previewOpts, input string, secondary bool) error {
 	var err error
 	tokenRegex := regexp.MustCompile(`[:,]*(<([1-9][0-9]*)\(([^)<]+)\)|[^,:]+)`)
 	sizeRegex := regexp.MustCompile("^[0-9]+%?$")
@@ -2321,6 +2352,9 @@ func parsePreviewWindowImpl(opts *previewOpts, input string) error {
 	var alternative string
 	for _, match := range tokens {
 		if len(match[2]) > 0 {
+			if secondary {
+				return errors.New("preview2 does not support alternative layouts")
+			}
 			if opts.threshold, err = atoi(match[2]); err != nil {
 				return err
 			}
@@ -2328,6 +2362,12 @@ func parsePreviewWindowImpl(opts *previewOpts, input string) error {
 			continue
 		}
 		token := match[1]
+		if secondary {
+			switch token {
+			case "up", "top", "down", "bottom", "left", "right", "next":
+				return errors.New("preview2 position is determined by the primary preview")
+			}
+		}
 		switch token {
 		case "":
 		case "default":
@@ -2418,7 +2458,7 @@ func parsePreviewWindowImpl(opts *previewOpts, input string) error {
 		opts.alternative = &alternativeOpts
 		opts.alternative.hidden = false
 		opts.alternative.alternative = nil
-		err = parsePreviewWindowImpl(opts.alternative, alternative)
+		err = parsePreviewWindow(opts.alternative, alternative, false)
 	}
 	return err
 }
@@ -2651,7 +2691,15 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 			arg = tokens[0]
 			val = &tokens[1]
 		}
-		switch arg {
+		// Normalize the option name for dispatch, keeping arg for diagnostics.
+		name := arg
+		preview, label, wrapSign := &opts.Preview, &opts.PreviewLabel, &opts.PreviewWrapSign
+		secondary := strings.HasPrefix(arg, "--preview2") || strings.HasPrefix(arg, "--no-preview2")
+		if secondary {
+			preview, label, wrapSign = &opts.Preview2, &opts.Preview2Label, &opts.Preview2WrapSign
+			name = strings.Replace(arg, "preview2", "preview", 1)
+		}
+		switch name {
 		case "--man":
 			clearExitingOpts()
 			opts.Man = true
@@ -3173,24 +3221,28 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 			str = firstLine(str)
 			opts.Ellipsis = &str
 		case "--preview":
-			if opts.Preview.command, err = nextString("preview command required"); err != nil {
+			if preview.command, err = nextString("preview command required"); err != nil {
 				return err
 			}
 		case "--no-preview":
-			opts.Preview.command = ""
+			preview.command = ""
 		case "--preview-window":
-			str, err := nextString("preview window layout required: [up|down|left|right|next][,SIZE[%]][,border-STYLE][,wrap][,cycle][,hidden][,+SCROLL[OFFSETS][/DENOM]][,~HEADER_LINES][,default]")
+			message := "preview window layout required: [up|down|left|right|next][,SIZE[%]]"
+			if secondary {
+				message = "preview2 window layout required: [SIZE[%]]"
+			}
+			str, err := nextString(message + "[,border-STYLE][,wrap][,cycle][,hidden][,+SCROLL[OFFSETS][/DENOM]][,~HEADER_LINES][,default]")
 			if err != nil {
 				return err
 			}
-			if err := parsePreviewWindow(&opts.Preview, str); err != nil {
+			if err := parsePreviewWindow(preview, str, secondary); err != nil {
 				return err
 			}
 		case "--no-preview-border":
-			opts.Preview.border = tui.BorderNone
+			preview.border = tui.BorderNone
 		case "--preview-border":
 			hasArg, arg := optionalNextString()
-			if opts.Preview.border, err = parseBorder(arg, !hasArg); err != nil {
+			if preview.border, err = parseBorder(arg, !hasArg); err != nil {
 				return err
 			}
 		case "--preview-wrap-sign":
@@ -3198,7 +3250,7 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 			if err != nil {
 				return err
 			}
-			opts.PreviewWrapSign = &str
+			*wrapSign = &str
 		case "--height":
 			str, err := nextString("height required: [~][-]HEIGHT[%]")
 			if err != nil {
@@ -3355,9 +3407,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 				return err
 			}
 		case "--no-preview-label":
-			opts.PreviewLabel.label = ""
+			label.label = ""
 		case "--preview-label":
-			if opts.PreviewLabel.label, err = nextString("preview label required"); err != nil {
+			if label.label, err = nextString("preview label required"); err != nil {
 				return err
 			}
 		case "--preview-label-pos":
@@ -3365,7 +3417,7 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
 			if err != nil {
 				return err
 			}
-			if err := parseLabelPosition(&opts.PreviewLabel, pos); err != nil {
+			if err := parseLabelPosition(label, pos); err != nil {
 				return err
 			}
 		case "--style":
@@ -3604,6 +3656,7 @@ func applyPreset(opts *Options, preset string) error {
 		opts.Scrollbar = nil
 		opts.CursorLine = true
 	}
+	opts.Preview2.border, opts.Preview2.info = opts.Preview.border, opts.Preview.info
 	return nil
 }
 
@@ -3650,8 +3703,8 @@ func validateOptions(opts *Options) error {
 
 	if opts.Scrollbar != nil {
 		runes := []rune(*opts.Scrollbar)
-		if len(runes) > 2 {
-			return errors.New("--scrollbar should be given one or two characters")
+		if len(runes) > 3 {
+			return errors.New("--scrollbar accepts up to three characters")
 		}
 		for _, r := range runes {
 			if uniseg.StringWidth(string(r)) != 1 {
@@ -3680,7 +3733,7 @@ func validateOptions(opts *Options) error {
 	if opts.BorderShape == tui.BorderInline ||
 		opts.ListBorderShape == tui.BorderInline ||
 		opts.InputBorderShape == tui.BorderInline ||
-		opts.Preview.border == tui.BorderInline {
+		opts.Preview.border == tui.BorderInline || opts.Preview2.border == tui.BorderInline {
 		return errors.New("inline border is only supported for --header-border, --header-lines-border, and --footer-border")
 	}
 	if opts.HeaderBorderShape == tui.BorderInline &&

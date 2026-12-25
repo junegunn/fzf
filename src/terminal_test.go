@@ -45,7 +45,7 @@ func replacePlaceholderTest(template string, stripAnsi bool, delimiter Delimiter
 		forcePlus:  forcePlus,
 		query:      query,
 		allItems:   allItems,
-		lastAction: actBackwardDeleteCharEof,
+		lastAction: action{t: actBackwardDeleteCharEof},
 		prompt:     "prompt",
 		executor:   util.NewExecutor(""),
 	})
@@ -740,6 +740,13 @@ func (r *previewTextRenderer) PassThrough(seq string) {
 	r.sequences = append(r.sequences, seq)
 }
 
+func newPreviewTestPane(window tui.Window, renderer tui.Renderer, opts previewOpts) *previewPane {
+	term := &Terminal{tui: renderer, theme: tui.EmptyTheme}
+	term.primary.init(term, opts, labelOpts{}, nil)
+	term.primary.window = window
+	return &term.primary
+}
+
 func TestPreviewWrappedImageWithUnknownPixelHeight(t *testing.T) {
 	for _, tc := range []struct {
 		name, sequence string
@@ -754,7 +761,7 @@ func TestPreviewWrappedImageWithUnknownPixelHeight(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			window := &previewTextWindow{}
 			renderer := &previewTextRenderer{}
-			terminal := &Terminal{pwindow: window, tui: renderer, theme: tui.EmptyTheme, activePreviewOpts: &previewOpts{}}
+			terminal := newPreviewTestPane(window, renderer, previewOpts{})
 			const placeholder = "preview placeholder"
 
 			terminal.renderPreviewText(3, []string{tc.sequence, placeholder}, 0, false)
@@ -790,11 +797,11 @@ func TestPreviewLastPageBeforeDraw(t *testing.T) {
 		{"unsafe sequence", []string{"\x1b]1337;File=inline=1:A\tB\a", "after"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{}}
-			term.previewer.lines = tc.lines
+			pane := newPreviewTestPane(&previewTextWindow{}, nil, previewOpts{})
+			pane.output.lines = tc.lines
 			for _, wrap := range []bool{false, true} {
-				term.activePreviewOpts.wrap = wrap
-				if got := term.previewScroll().bottom; got != tc.bottom {
+				pane.activeOpts.wrap = wrap
+				if got := pane.previewScroll().bottom; got != tc.bottom {
 					t.Errorf("wrap=%v: bottom=%d, want %d", wrap, got, tc.bottom)
 				}
 			}
@@ -804,26 +811,26 @@ func TestPreviewLastPageBeforeDraw(t *testing.T) {
 
 func TestPreviewScrollAfterTrailingBlanks(t *testing.T) {
 	const image = "\x1b]1337;File=inline=1:AAAA\a"
-	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{}}
+	pane := newPreviewTestPane(&previewTextWindow{}, nil, previewOpts{})
 	check := func(lines, bottom int) {
 		t.Helper()
-		scroll := term.previewScroll()
+		scroll := pane.previewScroll()
 		if scroll.bodyLines != lines || scroll.bottom != bottom {
 			t.Fatalf("got %+v, want %d body lines and bottom %d", scroll, lines, bottom)
 		}
 	}
-	term.previewer.lines = []string{"before", image}
+	pane.output.lines = []string{"before", image}
 	check(2, 1)
-	term.previewer.lines = append(term.previewer.lines, "\n", "\x1b[?25h\n")
+	pane.output.lines = append(pane.output.lines, "\n", "\x1b[?25h\n")
 	check(2, 1)
-	term.activePreviewOpts.wrap = true
+	pane.activeOpts.wrap = true
 	check(2, 1)
 	// A new visible line makes the blanks in the middle significant again.
-	term.previewer.lines = append(term.previewer.lines, "\x1b[31mafter\x1b[m\n")
+	pane.output.lines = append(pane.output.lines, "\x1b[31mafter\x1b[m\n")
 	check(5, 2)
 	// Clearing the preview can replace the entire output at the same length.
-	term.previewer.version++
-	term.previewer.lines = []string{image, "\n", "\n", "\n", "\n"}
+	pane.output.version++
+	pane.output.lines = []string{image, "\n", "\n", "\n", "\n"}
 	check(1, 0)
 }
 
@@ -833,31 +840,31 @@ func BenchmarkPreviewScrollTrailingControls(b *testing.B) {
 		lines[i] = "\x1b[0m\n"
 	}
 	lines[0] = "START\n"
-	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{}}
+	pane := newPreviewTestPane(&previewTextWindow{}, nil, previewOpts{})
 	b.ResetTimer()
 	for range b.N {
-		term.previewer.version++
+		pane.output.version++
 		for n := 10000; n <= len(lines); n += 10000 {
-			term.previewer.lines = lines[:n]
-			term.previewScroll()
+			pane.output.lines = lines[:n]
+			pane.previewScroll()
 		}
 	}
 }
 
 func TestPreviewSixelHeightAfterResize(t *testing.T) {
-	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{headerLines: 1}}
-	term.previewer.lines = []string{"\x1bPq#0~~--\x1b\\", "after"}
-	term.termSize = tui.TermSize{Lines: 24, PxHeight: 96}
-	if got := term.previewScroll().bottom; got != 1 {
+	pane := newPreviewTestPane(&previewTextWindow{}, nil, previewOpts{headerLines: 1})
+	pane.output.lines = []string{"\x1bPq#0~~--\x1b\\", "after"}
+	pane.term.termSize = tui.TermSize{Lines: 24, PxHeight: 96}
+	if got := pane.previewScroll().bottom; got != 1 {
 		t.Fatalf("three-row sixel plus text should overflow, got bottom=%d", got)
 	}
-	term.termSize.PxHeight = 144
-	if got := term.previewScroll(); got.bottom != 0 || got.headerLines != 0 {
+	pane.term.termSize.PxHeight = 144
+	if got := pane.previewScroll(); got.bottom != 0 || got.headerLines != 0 {
 		t.Fatalf("the image should stay in the body and fit with the text, got %+v", got)
 	}
-	term.activePreviewOpts.headerLines = 0
-	term.previewer.lines = []string{"before", "\x1bPq#0~~--\x1b\\", "\x1b[?25h"}
-	if got := term.previewScroll().bottom; got != 0 {
+	pane.activeOpts.headerLines = 0
+	pane.output.lines = []string{"before", "\x1bPq#0~~--\x1b\\", "\x1b[?25h"}
+	if got := pane.previewScroll().bottom; got != 0 {
 		t.Fatalf("cursor control after a two-row image should not push text off the page, got bottom=%d", got)
 	}
 }
@@ -874,11 +881,11 @@ func TestPreviewSixelTrailingText(t *testing.T) {
 		{"\x1b[0mcaption", 3},
 	} {
 		window := &previewTextWindow{}
-		term := &Terminal{pwindow: window, tui: &previewTextRenderer{}, theme: tui.EmptyTheme,
-			activePreviewOpts: &previewOpts{}, termSize: tui.TermSize{Lines: 24, PxHeight: 144}}
+		pane := newPreviewTestPane(window, &previewTextRenderer{}, previewOpts{})
+		pane.term.termSize = tui.TermSize{Lines: 24, PxHeight: 144}
 		line := sixel + tc.suffix
-		rows, _ := term.previewLineHeight(line)
-		term.renderPreviewText(window.Height(), []string{line}, 0, false)
+		rows, _ := pane.previewLineHeight(line)
+		pane.renderPreviewText(window.Height(), []string{line}, 0, false)
 		if rows != tc.rows || window.Y() != tc.rows {
 			t.Errorf("suffix %q: measured %d rows, drew %d, want %d", tc.suffix, rows, window.Y(), tc.rows)
 		}
@@ -887,16 +894,16 @@ func TestPreviewSixelTrailingText(t *testing.T) {
 
 func TestPreviewIndentedSixelCaption(t *testing.T) {
 	const image = "    \x1bPq#0~~-\x1b\\"
-	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{wrap: true},
-		termSize: tui.TermSize{Lines: 24, PxHeight: 144}}
+	pane := newPreviewTestPane(&previewTextWindow{}, nil, previewOpts{wrap: true})
+	pane.term.termSize = tui.TermSize{Lines: 24, PxHeight: 144}
 	// The four spaces leave 36 columns for the caption. Wrapping it
 	// pushes the last line off the three-row page.
 	for _, word := range []bool{false, true} {
-		term.activePreviewOpts.wrapWord = word
+		pane.activeOpts.wrapWord = word
 		for n := 36; n <= 37; n++ {
-			term.previewer.version++
-			term.previewer.lines = []string{image + strings.Repeat("x", n), "after"}
-			if got := term.previewScroll().bottom; got != n-36 {
+			pane.output.version++
+			pane.output.lines = []string{image + strings.Repeat("x", n), "after"}
+			if got := pane.previewScroll().bottom; got != n-36 {
 				t.Errorf("word=%v, caption=%d: bottom=%d, want %d", word, n, got, n-36)
 			}
 		}
@@ -904,17 +911,17 @@ func TestPreviewIndentedSixelCaption(t *testing.T) {
 }
 
 func TestPreviewSixelCaptionAfterResize(t *testing.T) {
-	term := &Terminal{pwindow: &previewTextWindow{}, activePreviewOpts: &previewOpts{wrap: true},
-		termSize: tui.TermSize{Columns: 80, Lines: 24, PxWidth: 640, PxHeight: 144}}
+	pane := newPreviewTestPane(&previewTextWindow{}, nil, previewOpts{wrap: true})
+	pane.term.termSize = tui.TermSize{Columns: 80, Lines: 24, PxWidth: 640, PxHeight: 144}
 	// The 304-pixel image leaves only two columns for indentation.
 	const image = "    \x1bPq\"1;1;304;6#0~~-\x1b\\"
-	term.previewer.lines = []string{image + strings.Repeat("x", 37), "after"}
-	if got := term.previewScroll().bottom; got != 0 {
+	pane.output.lines = []string{image + strings.Repeat("x", 37), "after"}
+	if got := pane.previewScroll().bottom; got != 0 {
 		t.Fatalf("caption should fit with the reduced indent, got bottom=%d", got)
 	}
 	// Wider cells allow the full indent even with the same column count.
-	term.termSize.PxWidth = 800
-	if got := term.previewScroll().bottom; got != 1 {
+	pane.term.termSize.PxWidth = 800
+	if got := pane.previewScroll().bottom; got != 1 {
 		t.Fatalf("caption should wrap with the full indent, got bottom=%d", got)
 	}
 }
@@ -924,14 +931,14 @@ func TestPreviewImagesOnSameLine(t *testing.T) {
 	const tall = "\x1bPq#0~~--\x1b\\"
 	window := &previewTextWindow{}
 	renderer := &previewTextRenderer{}
-	term := &Terminal{pwindow: window, tui: renderer, theme: tui.EmptyTheme,
-		activePreviewOpts: &previewOpts{}, termSize: tui.TermSize{Lines: 24, PxHeight: 144}}
+	pane := newPreviewTestPane(window, renderer, previewOpts{})
+	pane.term.termSize = tui.TermSize{Lines: 24, PxHeight: 144}
 	// All three images start on the same row. Text follows the tallest.
-	term.previewer.lines = []string{short + tall + short, "after"}
-	if got := term.previewScroll().bottom; got != 0 {
+	pane.output.lines = []string{short + tall + short, "after"}
+	if got := pane.previewScroll().bottom; got != 0 {
 		t.Errorf("last page should include the images, got bottom=%d", got)
 	}
-	term.renderPreviewText(window.Height(), term.previewer.lines[:1], 0, false)
+	pane.renderPreviewText(window.Height(), pane.output.lines[:1], 0, false)
 	if window.Y() != 2 || len(renderer.sequences) != 3 {
 		t.Errorf("expected three images covering two rows, got %d images and %d rows", len(renderer.sequences), window.Y())
 	}
@@ -1143,40 +1150,40 @@ func readFile(path string) ([]byte, error) {
 }
 
 func TestWordWrapAnsiLine(t *testing.T) {
-	term := &Terminal{previewWrapSignWidth: 2}
+	pane := &previewPane{term: &Terminal{}, wrapSignWidth: 2}
 
 	// Simple wrapping
-	result := term.wordWrapAnsiLine("hello world", 7, 0)
+	result := pane.wordWrapAnsiLine("hello world", 7, 0)
 	if len(result) != 2 || result[0] != "hello" || result[1] != "world" {
 		t.Errorf("Simple: %q", result)
 	}
 
 	// The caption fits only without the image's indentation.
-	result = term.wordWrapAnsiLine("hello world", 11, 1)
+	result = pane.wordWrapAnsiLine("hello world", 11, 1)
 	if len(result) != 2 || result[0] != "hello" || result[1] != "world" {
 		t.Errorf("Indented: %q", result)
 	}
 
 	// No wrapping needed
-	result = term.wordWrapAnsiLine("hello", 10, 0)
+	result = pane.wordWrapAnsiLine("hello", 10, 0)
 	if len(result) != 1 || result[0] != "hello" {
 		t.Errorf("No wrap: %q", result)
 	}
 
 	// ANSI codes preserved across split
-	result = term.wordWrapAnsiLine("\x1b[31mhello \x1b[32mworld", 8, 0)
+	result = pane.wordWrapAnsiLine("\x1b[31mhello \x1b[32mworld", 8, 0)
 	if len(result) != 2 || result[0] != "\x1b[31mhello" || result[1] != "\x1b[32mworld" {
 		t.Errorf("ANSI: %q", result)
 	}
 
 	// Long word (no space) - no break, let character wrapping handle it
-	result = term.wordWrapAnsiLine("abcdefghij", 5, 0)
+	result = pane.wordWrapAnsiLine("abcdefghij", 5, 0)
 	if len(result) != 1 || result[0] != "abcdefghij" {
 		t.Errorf("Long word: %q", result)
 	}
 
 	// Multiple words with continuation wrapSignWidth
-	result = term.wordWrapAnsiLine("aa bb cc dd", 5, 0)
+	result = pane.wordWrapAnsiLine("aa bb cc dd", 5, 0)
 	// max=5 for first line, max=3 for continuations (5-2)
 	// "aa bb" (5 wide), split at second space -> "aa bb" | "cc" | "dd"
 	if len(result) != 3 || result[0] != "aa bb" || result[1] != "cc" || result[2] != "dd" {
@@ -1184,34 +1191,34 @@ func TestWordWrapAnsiLine(t *testing.T) {
 	}
 
 	// Empty string
-	result = term.wordWrapAnsiLine("", 10, 0)
+	result = pane.wordWrapAnsiLine("", 10, 0)
 	if len(result) != 1 || result[0] != "" {
 		t.Errorf("Empty: %q", result)
 	}
 
 	// OSC 8 hyperlink preserved
-	result = term.wordWrapAnsiLine("\x1b]8;;http://example.com\x1b\\click here\x1b]8;;\x1b\\", 8, 0)
+	result = pane.wordWrapAnsiLine("\x1b]8;;http://example.com\x1b\\click here\x1b]8;;\x1b\\", 8, 0)
 	if len(result) != 2 {
 		t.Errorf("Hyperlink split count: %d, %q", len(result), result)
 	}
 
 	// Tab handling: tab expands to tabstop-aligned width
-	term.tabstop = 8
+	pane.term.tabstop = 8
 	// "\thi there" - tab at column 0 expands to 8, total "hi" starts at 8
 	// maxWidth=15: "\thi" = 10 wide, "there" = 5 wide, total 16 > 15, wrap at space
-	result = term.wordWrapAnsiLine("\thi there", 15, 0)
+	result = pane.wordWrapAnsiLine("\thi there", 15, 0)
 	if len(result) != 2 || result[0] != "\thi" || result[1] != "there" {
 		t.Errorf("Tab: %q", result)
 	}
 
 	// Tab as word boundary: "hello"(5) + tab(3→col8) + "world"(5) = 13 total
 	// maxWidth=13: fits without wrapping
-	result = term.wordWrapAnsiLine("hello\tworld", 13, 0)
+	result = pane.wordWrapAnsiLine("hello\tworld", 13, 0)
 	if len(result) != 1 || result[0] != "hello\tworld" {
 		t.Errorf("Tab no wrap: %q", result)
 	}
 	// maxWidth=12: 13 > 12, wraps at tab
-	result = term.wordWrapAnsiLine("hello\tworld", 12, 0)
+	result = pane.wordWrapAnsiLine("hello\tworld", 12, 0)
 	if len(result) != 2 || result[0] != "hello" || result[1] != "world" {
 		t.Errorf("Tab wrap: %q", result)
 	}

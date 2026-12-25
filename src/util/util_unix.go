@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -49,7 +50,8 @@ func NewExecutor(withShell string) *Executor {
 	default:
 		escaper = strings.NewReplacer("'", "'\\''")
 	}
-	return &Executor{shell, args, quote, escaper}
+	// Concurrent previews append their own command to these arguments.
+	return &Executor{shell, slices.Clip(args), quote, escaper}
 }
 
 // ExecCommand executes the given command with $SHELL

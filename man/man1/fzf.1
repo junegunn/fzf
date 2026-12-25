@@ -269,10 +269,12 @@ color mappings. Each entry is separated by a comma and/or whitespaces.
       \fBlist\-fg             \fRText in the list section
         \fBselected\-fg       \fRSelected line text
       \fBpreview\-fg          \fRPreview window text
+        \fBpreview2\-fg       \fRSecondary preview window text
     \fBbg                    \fRBackground
       \fBlist\-bg             \fRList section background
         \fBselected\-bg       \fRSelected line background
       \fBpreview\-bg          \fRPreview window background
+        \fBpreview2\-bg       \fRSecondary preview window background
       \fBinput\-bg            \fRInput window background
       \fBheader\-bg           \fRHeader window background
       \fBfooter\-bg           \fRFooter window background
@@ -294,13 +296,16 @@ color mappings. Each entry is separated by a comma and/or whitespaces.
         \fBseparator         \fRHorizontal separator on info line
         \fBgap\-line          \fRHorizontal line on each gap
       \fBpreview\-border      \fRBorder around the preview window (\fB\-\-preview\fR)
+        \fBpreview2\-border   \fRSecondary preview border (\fB\-\-preview2\fR)
         \fBpreview\-scrollbar \fRScrollbar
+          \fBpreview2\-scrollbar \fRSecondary preview scrollbar
       \fBinput\-border        \fRBorder around the input window (\fB\-\-input\-border\fR)
       \fBheader\-border       \fRBorder around the header window (\fB\-\-header\-border\fR)
       \fBfooter\-border       \fRBorder around the footer window (\fB\-\-footer\-border\fR)
     \fBlabel                 \fRBorder label (\fB\-\-border\-label\fR, \fB\-\-list\-label\fR, \fB\-\-input\-label\fR, and \fB\-\-preview\-label\fR)
       \fBlist\-label          \fRBorder label of the list section (\fB\-\-list\-label\fR)
       \fBpreview\-label       \fRBorder label of the preview window (\fB\-\-preview\-label\fR)
+        \fBpreview2\-label    \fRSecondary preview label (\fB\-\-preview2\-label\fR)
       \fBinput\-label         \fRBorder label of the input window (\fB\-\-input\-label\fR)
       \fBheader\-label        \fRBorder label of the header window (\fB\-\-header\-label\fR)
       \fBfooter\-label        \fRBorder label of the footer window (\fB\-\-footer\-label\fR)
@@ -766,14 +771,15 @@ Ellipsis to show when line is truncated (default: '··')
 .BI "\-\-tabstop=" SPACES
 Number of spaces for a tab character (default: 8)
 .TP
-.BI "\-\-scrollbar=" "CHAR1[CHAR2]"
-Use the given character to render scrollbar. (default: '│' or ':' depending on
-\fB\-\-no\-unicode\fR). The optional \fBCHAR2\fR is used to render scrollbar of
-the preview window.
+.BI "\-\-scrollbar=" "CHAR1[CHAR2[CHAR3]]"
+Set the scrollbar characters for the list, primary preview, and secondary
+preview, respectively. Each character must occupy one column. A single
+character applies to all three. With two characters, both previews use the
+second. The default is '│' or '|' with \fB\-\-no\-unicode\fR.
 
 .TP
 .B "\-\-no\-scrollbar"
-Do not display scrollbar. A synonym for \fB\-\-scrollbar=''\fB
+Hide all scrollbars. A synonym for \fB\-\-scrollbar=''\fR
 
 .TP
 .BI "\-\-list\-border" [=STYLE]
@@ -1140,6 +1146,55 @@ Dragging the preview border does not trigger a layout change.
 e.g.
       \fBfzf \-\-preview 'cat {}' \-\-preview\-window 'right,border\-left,<30(up,30%,border\-bottom)'\fR
 .RE
+
+.SS SECONDARY PREVIEW WINDOW
+.TP
+.BI "\-\-preview2=" "COMMAND"
+Run a second preview command alongside \fB\-\-preview\fR. The commands run
+independently and share the space allocated by \fB\-\-preview\-window\fR.
+The secondary preview requires a visible primary preview window.
+
+If the preview is on the left or right, the secondary window sits below the
+primary one. With \fBup\fR, \fBdown\fR, or \fBnext\fR, it sits to the right.
+The split follows the active layout, including an alternative layout selected
+on resize. If there is too little room for both windows, fzf shows only the
+primary preview until more space is available.
+
+Each command receives its own window dimensions and position in
+\fBFZF_PREVIEW_LINES\fR, \fBFZF_PREVIEW_COLUMNS\fR, \fBFZF_PREVIEW_TOP\fR,
+and \fBFZF_PREVIEW_LEFT\fR, and its own label in \fBFZF_PREVIEW_LABEL\fR.
+This lets you use the same script in both windows. Neither preview command
+receives the \fBFZF_PREVIEW2_*\fR variables.
+.TP
+.BI "\-\-preview2\-window=" "OPT"
+Accepts the same options as \fB\-\-preview\-window\fR except for position and
+alternative layouts. The size sets the secondary window's share of the height
+or width (default 50%). Drag the divider to adjust the split.
+
+For example, to show a file in the top 70% of the preview area and its
+commit history in the bottom 30%,
+
+.nf
+    \fBgit ls\-files | fzf \-\-preview 'cat {}' \\
+        \-\-preview2 'git log \-\-oneline \-\- {}' \-\-preview2\-window 30%\fR
+.fi
+
+Use \fBhidden\fR to start with the secondary preview disabled. A size of 0
+runs the command in the background while the primary window is visible.
+.TP
+.BI "\-\-preview2\-border" [=STYLE]
+.TQ
+.BI "\-\-preview2\-label=" "LABEL"
+.TQ
+.BI "\-\-preview2\-label\-pos=" "N[:top|bottom]"
+.TQ
+.BI "\-\-preview2\-wrap\-sign=" "INDICATOR"
+Set the border, label, label position, and wrap indicator for the secondary
+window. The color names \fBpreview2\-fg\fR, \fBpreview2\-bg\fR,
+\fBpreview2\-border\fR, \fBpreview2\-label\fR, and \fBpreview2\-scrollbar\fR
+default to the corresponding primary preview colors. If you set
+\fBpreview2\-border\fR, the secondary scrollbar inherits that style
+unless you override it with \fBpreview2\-scrollbar\fR.
 
 .SS HEADER
 
@@ -1581,7 +1636,24 @@ fzf exports the following environment variables to its child processes.
 .br
 .BR FZF_PREVIEW_COLUMNS " Number of columns in the preview window"
 .br
+.BR FZF_PREVIEW2_LABEL "   Secondary preview label string"
+.br
+.BR FZF_PREVIEW2_TOP "     Top position of the secondary preview window"
+.br
+.BR FZF_PREVIEW2_LEFT "    Left position of the secondary preview window"
+.br
+.BR FZF_PREVIEW2_LINES "   Number of lines in the secondary preview window"
+.br
+.BR FZF_PREVIEW2_COLUMNS " Number of columns in the secondary preview window"
+.br
 .BR FZF_RAW "             Only in raw mode. 1 if the current item matches, 0 otherwise"
+
+.PP
+In both \fB\-\-preview\fR and \fB\-\-preview2\fR commands, \fBFZF_PREVIEW_*\fR
+describes the command's own window and \fBFZF_PREVIEW2_*\fR is unset.
+In other commands, such as \fBexecute\fR and \fBtransform\fR, \fBFZF_PREVIEW_*\fR
+describes the primary window and \fBFZF_PREVIEW2_*\fR describes the secondary
+window. A hidden window's dimensions and position are unset.
 
 .PP
 .B FZF_CURRENT_ITEM
@@ -1859,6 +1931,10 @@ e.g.
 \fIpreview\-scroll\-up\fR
 .br
 \fIpreview\-scroll\-down\fR
+.br
+\fIpreview2\-scroll\-up\fR
+.br
+\fIpreview2\-scroll\-down\fR
 .br
 \fIshift\-left\-click\fR
 .br
@@ -2434,6 +2510,23 @@ e.g.
 
      # Preview window hidden by default, it appears when you first hit '?'
      fzf \-\-bind '?:preview:cat {}' \-\-preview\-window hidden
+
+.SS SECONDARY PREVIEW BINDINGS
+Every preview action has a secondary counterpart. Replace \fBpreview\fR
+with \fBpreview2\fR in the action name, for example \fBpreview2(...)\fR,
+\fBrefresh\-preview2\fR, \fBchange\-preview2\-window(...)\fR, or
+\fBtransform\-preview2\-label(...)\fR. The mouse wheel scrolls the preview
+under the pointer.
+
+\fBshow\-preview\fR, \fBhide\-preview\fR, and \fBtoggle\-preview\fR control
+the whole preview area. \fBshow\-preview2\fR, \fBhide\-preview2\fR, and
+\fBtoggle\-preview2\fR control only the secondary preview. If the primary
+window is hidden, fzf remembers the secondary setting for when it reopens.
+
+.nf
+    \fBseq 100 | fzf \-\-preview 'echo {}' \-\-preview2 'seq {}' \\
+        \-\-bind 'ctrl\-t:toggle\-preview2,alt\-j:preview2\-down,alt\-k:preview2\-up'\fR
+.fi
 
 .SS CHANGE PREVIEW WINDOW ATTRIBUTES
 

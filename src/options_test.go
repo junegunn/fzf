@@ -452,6 +452,99 @@ func TestPreviewActionOrderAroundWait(t *testing.T) {
 	}
 }
 
+func TestScrollbarCharacters(t *testing.T) {
+	for _, chars := range []string{"", "|", "|#", "|#┃"} {
+		if _, err := ParseOptions(false, []string{"--scrollbar=" + chars}); err != nil {
+			t.Errorf("rejected %q: %v", chars, err)
+		}
+	}
+	for _, chars := range []string{"abcd", "|#界", "|#\u0301"} {
+		if _, err := ParseOptions(false, []string{"--scrollbar=" + chars}); err == nil {
+			t.Errorf("accepted %q", chars)
+		}
+	}
+}
+
+func TestPreview2Options(t *testing.T) {
+	opts, err := ParseOptions(false, []string{
+		"--preview", "cat {}", "--preview-window=left,40%,<30(up)",
+		"--preview2=echo {}", "--preview2-window", "30%,follow,cycle,wrap-word,hidden,~2,+12",
+		"--preview2-border=double", "--preview2-label=Second", "--preview2-label-pos=-3:bottom",
+		"--preview2-wrap-sign=>>", "--color=preview2-fg:1,preview2-bg:2,preview2-border:3,preview2-label:4,preview2-scrollbar:5",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := opts.Preview; p.command != "cat {}" || p.position != posLeft || p.threshold != 30 ||
+		p.alternative.position != posUp || p.wrap || p.hidden || opts.PreviewLabel.label != "" || opts.PreviewWrapSign != nil {
+		t.Fatalf("primary options changed: %+v", p)
+	}
+	if p := opts.Preview2; p.command != "echo {}" || p.size != (sizeSpec{30, true}) || p.border != tui.BorderDouble ||
+		!p.wrap || !p.wrapWord || !p.hidden || !p.cycle || !p.follow || p.headerLines != 2 || p.scroll != "+12" {
+		t.Errorf("unexpected secondary options: %+v", p)
+	}
+	if opts.Preview2Label != (labelOpts{"Second", -3, true}) || opts.Preview2WrapSign == nil || *opts.Preview2WrapSign != ">>" {
+		t.Error(opts.Preview2Label, opts.Preview2WrapSign)
+	}
+	if theme := opts.Theme; theme.Preview2Fg.Color != 1 || theme.Preview2Bg.Color != 2 || theme.Preview2Border.Color != 3 ||
+		theme.Preview2Label.Color != 4 || theme.Preview2Scrollbar.Color != 5 {
+		t.Error(theme)
+	}
+	opts = optsFor("--preview=cat", "--preview2=echo", "--preview2-label=B", "--no-preview2", "--no-preview2-label", "--no-preview2-border")
+	if opts.Preview.command != "cat" || opts.Preview2.command != "" || opts.Preview2Label.label != "" ||
+		opts.Preview2.border != tui.BorderNone || opts.Preview2.size != (sizeSpec{50, true}) {
+		t.Error(opts.Preview, opts.Preview2, opts.Preview2Label)
+	}
+}
+
+func TestPreview2OptionErrors(t *testing.T) {
+	for arg, want := range map[string]string{
+		"--preview2-wrap":   "unknown option: --preview2-wrap",
+		"--no-preview2=foo": "unexpected value for --no-preview2: foo",
+	} {
+		if _, err := ParseOptions(false, []string{arg}); err == nil || err.Error() != want {
+			t.Errorf("%s: got %v, want %q", arg, err, want)
+		}
+	}
+}
+
+func TestPreview2Position(t *testing.T) {
+	for _, token := range []string{"up", "top", "down", "bottom", "left", "right", "next", "<30(20%)"} {
+		for _, arg := range []string{"--preview2-window=wrap," + token, "--bind=a:change-preview2-window(20%|" + token + ")"} {
+			if _, err := ParseOptions(false, []string{arg}); err == nil {
+				t.Errorf("accepted %s", arg)
+			}
+		}
+	}
+}
+
+func TestPreview2Actions(t *testing.T) {
+	for _, name := range []string{
+		"preview2", "change-preview2", "change-preview2-label", "transform-preview2-label", "bg-transform-preview2-label",
+		"change-preview2-window", "toggle-preview2", "show-preview2", "hide-preview2", "refresh-preview2",
+		"toggle-preview2-wrap", "toggle-preview2-wrap-word", "preview2-up", "preview2-down",
+		"preview2-top", "preview2-bottom", "preview2-page-up", "preview2-page-down", "preview2-half-page-up", "preview2-half-page-down",
+	} {
+		arg := ""
+		switch name {
+		case "preview2", "change-preview2", "change-preview2-label", "transform-preview2-label", "bg-transform-preview2-label":
+			arg = "(echo preview2-{},a+b)"
+		case "change-preview2-window":
+			arg = "(25%,border-top|50%)"
+		}
+		actions, err := parseSingleActionList("preview(echo preview2)+"+name+arg, false)
+		if err != nil || len(actions) != 2 {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if actions[0].preview2 || actions[0].a != "echo preview2" || !actions[1].preview2 || actions[1].Name() != name {
+			t.Errorf("%s: %+v, %+v", name, *actions[0], *actions[1])
+		}
+		if arg != "" && actions[1].a != arg[1:len(arg)-1] {
+			t.Errorf("%s: %q", name, actions[1].a)
+		}
+	}
+}
+
 func TestPreviewOpts(t *testing.T) {
 	opts := optsFor()
 	if !(opts.Preview.command == "" &&

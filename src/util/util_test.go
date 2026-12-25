@@ -6,6 +6,19 @@ import (
 	"testing"
 )
 
+func TestConcurrentExecCommand(t *testing.T) {
+	x := NewExecutor("bash --norc -c")
+	for _, command := range []string{"echo primary", "echo secondary"} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			cmd := x.ExecCommand(command, true)
+			if got := cmd.Args[len(cmd.Args)-1]; got != command {
+				t.Errorf("got %q, want %q", got, command)
+			}
+		})
+	}
+}
+
 func TestConstrain(t *testing.T) {
 	if Constrain(-3, -1, 3) != -1 {
 		t.Error("Expected", -1)

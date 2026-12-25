@@ -1616,6 +1616,9 @@ func (r *LightRenderer) NewWindow(top int, left int, width int, height int, wind
 	case WindowPreview:
 		w.fg = r.theme.PreviewFg.Color
 		w.bg = r.theme.PreviewBg.Color
+	case WindowPreview2:
+		w.fg = r.theme.Preview2Fg.Color
+		w.bg = r.theme.Preview2Bg.Color
 	}
 	if erase && !w.bg.IsDefault() && w.border.shape != BorderNone && w.height > 0 {
 		// fzf --color bg:blue --border --padding 1,2

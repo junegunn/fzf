@@ -115,14 +115,6 @@ const (
 	jumpAcceptEnabled
 )
 
-type previewMode int
-
-const (
-	previewAuto  previewMode = iota
-	previewForce             // Open a preview even without --preview or when hidden.
-	previewKeep              // Keep a one-off preview unless the new layout hides it.
-)
-
 type resumableState int
 
 const (
@@ -169,7 +161,6 @@ type waitState struct {
 	blocked   bool
 	blockedAt time.Time
 	pending   []*action
-	refresh   bool // an explicit preview refresh deferred until the search completes
 	searching bool // a search is in progress or the input is still loading
 }
 
@@ -183,36 +174,6 @@ type listState struct {
 	raw          bool
 	cy           int
 	offset       int
-}
-
-// The accepted preview output and the user's scroll position.
-type previewer struct {
-	previewResult
-	offset        int  // Requested line, before clamping to the visible body
-	offsetPending bool // Waiting for a window, the header, or the requested line
-	following     resumableState
-	contentEnd    int // One past the last non-blank line in the measured output
-	scrollKey     previewScrollKey
-	scroll        previewScroll
-}
-
-// State of the last draw. Scroll actions can run before the next draw.
-type previewed struct {
-	version    int64
-	numLines   int
-	offset     int // First visible body line
-	filled     bool
-	image      bool
-	wipe       bool
-	wireframe  bool
-	scrollable bool
-	bar        []bool
-	xw         [2]int
-}
-
-type eachLine struct {
-	line string
-	err  error
 }
 
 type itemLine struct {
@@ -290,221 +251,206 @@ type runningCmd struct {
 
 // Terminal represents terminal input/output
 type Terminal struct {
+	primary  previewPane
+	previews []*previewPane
 	listState
-	lastList             listState
-	lastListHeight       int
-	initDelay            time.Duration
-	infoCommand          string
-	infoStyle            infoStyle
-	infoPrefix           string
-	wrap                 bool
-	wrapWord             bool
-	wrapSign             string
-	wrapSignWidth        int
-	previewWrapSign      string
-	previewWrapSignWidth int
-	ghost                string
-	separator            labelPrinter
-	separatorLen         int
-	separatorAuto        bool
-	spinner              []string
-	spinnerWidth         int
-	promptString         string
-	prompt               func()
-	promptLen            int
-	borderLabel          labelPrinter
-	borderLabelLen       int
-	borderLabelOpts      labelOpts
-	previewLabel         labelPrinter
-	previewLabelLen      int
-	previewLabelOpts     labelOpts
-	inputLabel           labelPrinter
-	inputLabelLen        int
-	inputLabelOpts       labelOpts
-	headerLabel          labelPrinter
-	headerLabelLen       int
-	headerLabelOpts      labelOpts
-	footerLabel          labelPrinter
-	footerLabelLen       int
-	footerLabelOpts      labelOpts
-	gutterReverse        bool
-	gutterRawReverse     bool
-	pointer              string
-	pointerLen           int
-	pointerEmpty         string
-	pointerEmptyRaw      string
-	marker               string
-	markerLen            int
-	markerEmpty          string
-	markerMultiLine      [3]string
-	queryLen             [2]int
-	layout               layoutType
-	fullscreen           bool
-	zoomed               bool
-	keepRight            bool
-	hscroll              bool
-	hscrollOff           int
-	scrollOff            int
-	gap                  int
-	gapLine              labelPrinter
-	gapLineLen           int
-	wordRubout           string
-	wordNext             string
-	subWordRubout        string
-	subWordNext          string
-	cx                   int
-	xoffset              int
-	yanked               []rune
-	input                []rune
-	inputOverride        *[]rune
-	resultQuery          string
-	multi                int
-	multiLine            bool
-	sort                 bool
-	toggleSort           bool
-	track                trackOption
-	idNth                []Range
-	trackKey             string
-	trackBlocked         bool
-	trackSync            bool
-	trackKeyCache        map[int32]bool
-	wait                 waitState
-	pendingSelections    map[string]selectedItem
-	targetIndex          int32
-	delimiter            Delimiter
-	expect               map[tui.Event]string
-	keymap               map[tui.Event][]*action
-	keymapOrg            map[tui.Event][]*action
-	pressed              string
-	printQueue           []string
-	printQuery           bool
-	history              *History
-	cycle                bool
-	highlightLine        bool
-	headerVisible        bool
-	headerFirst          bool
-	headerLines          int
-	header               []Item
-	header0              []string
-	footer               []string
-	ellipsis             string
-	scrollbar            string
-	previewScrollbar     string
-	ansi                 bool
-	freezeLeft           int
-	freezeRight          int
-	nthAttr              tui.Attr
-	nth                  []Range
-	nthCurrent           []Range
-	withNthDefault       string
-	withNthExpr          string
-	withNthEnabled       bool
-	acceptNth            func([]Token, int32) string
-	tabstop              int
-	margin               [4]sizeSpec
-	padding              [4]sizeSpec
-	unicode              bool
-	listenAddr           *listenAddress
-	listenPort           *int
-	listener             net.Listener
-	listenUnsafe         bool
-	borderShape          tui.BorderShape
-	listBorderShape      tui.BorderShape
-	inputBorderShape     tui.BorderShape
-	headerBorderShape    tui.BorderShape
-	headerLinesShape     tui.BorderShape
-	footerBorderShape    tui.BorderShape
-	listLabel            labelPrinter
-	listLabelLen         int
-	listLabelOpts        labelOpts
-	cleanExit            bool
-	executor             *util.Executor
-	paused               bool
-	inputless            bool
-	border               tui.Window
-	window               tui.Window
-	inputWindow          tui.Window
-	inputBorder          tui.Window
-	headerWindow         tui.Window
-	headerBorder         tui.Window
-	headerLinesWindow    tui.Window
-	headerLinesBorder    tui.Window
-	footerWindow         tui.Window
-	footerBorder         tui.Window
-	wborder              tui.Window
-	pborder              tui.Window
-	pwindow              tui.Window
-	borderWidth          int
-	count                int
-	progress             int
-	hasStartActions      bool
-	hasResultActions     bool
-	hasFocusActions      bool
-	hasLoadActions       bool
-	hasResizeActions     bool
-	triggerLoad          bool
-	pendingReqList       bool
-	filterSelection      bool
-	reading              bool
-	readingSync          bool // reading the output of reload-sync
-	running              *util.AtomicBool
-	failed               *string
-	jumping              jumpMode
-	jumpLabels           string
-	printer              func(string)
-	printsep             string
-	passMerger           *Merger
-	version              int64
-	revision             revision
-	bgVersion            int64
-	runningCmds          *util.ConcurrentSet[*runningCmd]
-	reqBox               *util.EventBox
-	initialPreviewOpts   previewOpts
-	previewOpts          previewOpts
-	activePreviewOpts    *previewOpts
-	previewer            previewer
-	previewed            previewed
-	previewBox           *util.EventBox
-	eventBox             *util.EventBox
-	mutex                sync.Mutex
-	uiMutex              sync.Mutex
-	initFunc             func() error
-	prevLines            []itemLine
-	suppress             bool
-	startChan            chan int // Initial item count for adaptive height, or -1
-	killChan             chan bool
-	killedChan           chan bool
-	serverInputChan      chan []*action
-	callbackChan         chan versionedCallback
-	bgQueue              map[action][]func(bool)
-	bgSemaphore          chan struct{}
-	bgSemaphores         map[action]chan struct{}
-	keyChan              chan tui.Event
-	eventChan            chan tui.Event
-	timerChan            chan tui.Event
-	slab                 *util.Slab
-	theme                *tui.ColorTheme
-	tui                  tui.Renderer
-	ttyDefault           string
-	ttyin                *os.File
-	executing            *util.AtomicBool
-	termSize             tui.TermSize
-	lastAction           actionType
-	lastKey              string
-	lastFocus            focusedItem
-	areaLines            int
-	areaColumns          int
-	listRowReserved      bool
-	previewMode          previewMode
-	clickHeaderLine      int
-	clickHeaderColumn    int
-	clickFooterLine      int
-	clickFooterColumn    int
-	proxyScript          string
-	setNativeLabel       func(string)
-	paneZoomer           paneZoomer
-	numLinesCache        map[int32]numLinesCacheValue
-	lastActivity         time.Time
+	lastList          listState
+	lastListHeight    int
+	initDelay         time.Duration
+	infoCommand       string
+	infoStyle         infoStyle
+	infoPrefix        string
+	wrap              bool
+	wrapWord          bool
+	wrapSign          string
+	wrapSignWidth     int
+	ghost             string
+	separator         labelPrinter
+	separatorLen      int
+	separatorAuto     bool
+	spinner           []string
+	spinnerWidth      int
+	promptString      string
+	prompt            func()
+	promptLen         int
+	borderLabel       labelPrinter
+	borderLabelLen    int
+	borderLabelOpts   labelOpts
+	inputLabel        labelPrinter
+	inputLabelLen     int
+	inputLabelOpts    labelOpts
+	headerLabel       labelPrinter
+	headerLabelLen    int
+	headerLabelOpts   labelOpts
+	footerLabel       labelPrinter
+	footerLabelLen    int
+	footerLabelOpts   labelOpts
+	gutterReverse     bool
+	gutterRawReverse  bool
+	pointer           string
+	pointerLen        int
+	pointerEmpty      string
+	pointerEmptyRaw   string
+	marker            string
+	markerLen         int
+	markerEmpty       string
+	markerMultiLine   [3]string
+	queryLen          [2]int
+	layout            layoutType
+	fullscreen        bool
+	zoomed            bool
+	keepRight         bool
+	hscroll           bool
+	hscrollOff        int
+	scrollOff         int
+	gap               int
+	gapLine           labelPrinter
+	gapLineLen        int
+	wordRubout        string
+	wordNext          string
+	subWordRubout     string
+	subWordNext       string
+	cx                int
+	xoffset           int
+	yanked            []rune
+	input             []rune
+	inputOverride     *[]rune
+	resultQuery       string
+	multi             int
+	multiLine         bool
+	sort              bool
+	toggleSort        bool
+	track             trackOption
+	idNth             []Range
+	trackKey          string
+	trackBlocked      bool
+	trackSync         bool
+	trackKeyCache     map[int32]bool
+	wait              waitState
+	pendingSelections map[string]selectedItem
+	targetIndex       int32
+	delimiter         Delimiter
+	expect            map[tui.Event]string
+	keymap            map[tui.Event][]*action
+	keymapOrg         map[tui.Event][]*action
+	pressed           string
+	printQueue        []string
+	printQuery        bool
+	history           *History
+	cycle             bool
+	highlightLine     bool
+	headerVisible     bool
+	headerFirst       bool
+	headerLines       int
+	header            []Item
+	header0           []string
+	footer            []string
+	ellipsis          string
+	scrollbar         string
+	ansi              bool
+	freezeLeft        int
+	freezeRight       int
+	nthAttr           tui.Attr
+	nth               []Range
+	nthCurrent        []Range
+	withNthDefault    string
+	withNthExpr       string
+	withNthEnabled    bool
+	acceptNth         func([]Token, int32) string
+	tabstop           int
+	margin            [4]sizeSpec
+	padding           [4]sizeSpec
+	unicode           bool
+	listenAddr        *listenAddress
+	listenPort        *int
+	listener          net.Listener
+	listenUnsafe      bool
+	borderShape       tui.BorderShape
+	listBorderShape   tui.BorderShape
+	inputBorderShape  tui.BorderShape
+	headerBorderShape tui.BorderShape
+	headerLinesShape  tui.BorderShape
+	footerBorderShape tui.BorderShape
+	listLabel         labelPrinter
+	listLabelLen      int
+	listLabelOpts     labelOpts
+	cleanExit         bool
+	executor          *util.Executor
+	paused            bool
+	inputless         bool
+	border            tui.Window
+	window            tui.Window
+	inputWindow       tui.Window
+	inputBorder       tui.Window
+	headerWindow      tui.Window
+	headerBorder      tui.Window
+	headerLinesWindow tui.Window
+	headerLinesBorder tui.Window
+	footerWindow      tui.Window
+	footerBorder      tui.Window
+	wborder           tui.Window
+	borderWidth       int
+	count             int
+	progress          int
+	hasStartActions   bool
+	hasResultActions  bool
+	hasFocusActions   bool
+	hasLoadActions    bool
+	hasResizeActions  bool
+	triggerLoad       bool
+	pendingReqList    bool
+	filterSelection   bool
+	reading           bool
+	readingSync       bool // reading the output of reload-sync
+	running           *util.AtomicBool
+	failed            *string
+	jumping           jumpMode
+	jumpLabels        string
+	printer           func(string)
+	printsep          string
+	passMerger        *Merger
+	version           int64
+	revision          revision
+	bgVersion         int64
+	runningCmds       *util.ConcurrentSet[*runningCmd]
+	reqBox            *util.EventBox
+	eventBox          *util.EventBox
+	mutex             sync.Mutex
+	uiMutex           sync.Mutex
+	initFunc          func() error
+	prevLines         []itemLine
+	suppress          bool
+	startChan         chan int // Initial item count for adaptive height, or -1
+	serverInputChan   chan []*action
+	callbackChan      chan versionedCallback
+	bgQueue           map[action][]func(bool)
+	bgSemaphore       chan struct{}
+	bgSemaphores      map[action]chan struct{}
+	keyChan           chan tui.Event
+	eventChan         chan tui.Event
+	timerChan         chan tui.Event
+	slab              *util.Slab
+	theme             *tui.ColorTheme
+	tui               tui.Renderer
+	ttyDefault        string
+	ttyin             *os.File
+	executing         *util.AtomicBool
+	termSize          tui.TermSize
+	lastAction        action
+	lastKey           string
+	lastFocus         focusedItem
+	areaLines         int
+	areaColumns       int
+	listRowReserved   bool
+	clickHeaderLine   int
+	clickHeaderColumn int
+	clickFooterLine   int
+	clickFooterColumn int
+	proxyScript       string
+	setNativeLabel    func(string)
+	paneZoomer        paneZoomer
+	numLinesCache     map[int32]numLinesCacheValue
+	lastActivity      time.Time
 }
 
 type numLinesCacheValue struct {
@@ -541,11 +487,12 @@ const (
 	reqRedrawBorderLabel
 	reqRedrawPreviewLabel
 
-	reqPreviewReady
 	reqPreviewEnqueue
 	reqPreviewDisplay
+	reqPreview2Display
 	reqPreviewRefresh
 	reqPreviewDelayed
+	reqPreview2Delayed
 
 	reqActivate
 	reqClose
@@ -564,8 +511,9 @@ func isTerminalEvent(et util.EventType) bool {
 }
 
 type action struct {
-	t actionType
-	a string
+	preview2 bool
+	t        actionType
+	a        string
 }
 
 //go:generate stringer -type=actionType
@@ -767,6 +715,14 @@ func (a actionType) Name() string {
 	return util.ToKebabCase(a.String()[3:])
 }
 
+func (a action) Name() string {
+	name := a.t.Name()
+	if a.preview2 {
+		return strings.Replace(name, "preview", "preview2", 1)
+	}
+	return name
+}
+
 func processExecution(action actionType) bool {
 	switch action {
 	case actTransform,
@@ -845,23 +801,6 @@ type searchRequest struct {
 	changed     bool
 	denylist    []int32
 	revision    revision
-}
-
-type previewRequest struct {
-	template   string
-	list       [3][]*Item // current, select, and all matched items
-	env        []string
-	query      string
-	lastAction actionType
-	prompt     string
-}
-
-type previewResult struct {
-	version int64
-	lines   []string
-	item    *Item
-	cleared bool
-	spinner string
 }
 
 func toActions(types ...actionType) []*action {
@@ -951,6 +890,8 @@ func defaultKeymap() map[tui.Event][]*action {
 
 	add(tui.PreviewScrollUp, actPreviewUp)
 	add(tui.PreviewScrollDown, actPreviewDown)
+	keymap[tui.Preview2ScrollUp.AsEvent()] = []*action{{t: actPreviewUp, preview2: true}}
+	keymap[tui.Preview2ScrollDown.AsEvent()] = []*action{{t: actPreviewDown, preview2: true}}
 	return keymap
 }
 
@@ -958,14 +899,22 @@ func trimQuery(query string) []rune {
 	return []rune(strings.ReplaceAll(query, "\t", " "))
 }
 
-func mayTriggerPreview(opts *Options) bool {
+func mayTriggerPreview(opts *Options, secondary bool) bool {
 	if opts.ListenAddr != nil {
 		return true
 	}
 	for _, actions := range opts.Keymap {
 		for _, action := range actions {
 			switch action.t {
-			case actPreview, actChangePreview, actTransform, actBgTransform:
+			case actPreview, actChangePreview:
+				if action.preview2 == secondary {
+					return true
+				}
+			case actChangePreviewLabel, actTransformPreviewLabel, actBgTransformPreviewLabel:
+				if secondary && action.preview2 {
+					return true
+				}
+			case actTransform, actBgTransform:
 				return true
 			}
 		}
@@ -1027,7 +976,7 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 	// * if HTTP server is enabled
 	// * if 'preview' or 'change-preview' action is bound to a key
 	// * if 'transform' action is bound to a key
-	if len(opts.Preview.command) > 0 || mayTriggerPreview(opts) {
+	if len(opts.Preview.command) > 0 || mayTriggerPreview(opts, false) {
 		previewBox = util.NewEventBox()
 	}
 	var renderer tui.Renderer
@@ -1080,9 +1029,6 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 	}
 	keymapCopy := maps.Clone(opts.Keymap)
 
-	// The initial alternative keeps its own visibility and wrap toggles.
-	// Don't share it with the caller's options.
-	preview := opts.Preview.clone()
 	em := EmptyMerger(revision{})
 	t := Terminal{
 		listState: listState{
@@ -1092,147 +1038,146 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 			selected:     make(map[int32]selectedItem),
 			raw:          opts.Raw,
 		},
-		initDelay:          delay,
-		infoCommand:        opts.InfoCommand,
-		infoStyle:          opts.InfoStyle,
-		infoPrefix:         opts.InfoPrefix,
-		ghost:              opts.Ghost,
-		separator:          nil,
-		promptString:       opts.Prompt,
-		queryLen:           [2]int{0, 0},
-		layout:             opts.Layout,
-		fullscreen:         fullscreen,
-		keepRight:          opts.KeepRight,
-		hscroll:            opts.Hscroll,
-		hscrollOff:         opts.HscrollOff,
-		scrollOff:          opts.ScrollOff,
-		pointer:            *opts.Pointer,
-		pointerLen:         uniseg.StringWidth(*opts.Pointer),
-		marker:             *opts.Marker,
-		markerLen:          uniseg.StringWidth(*opts.Marker),
-		markerMultiLine:    *opts.MarkerMulti,
-		wordRubout:         wordRubout,
-		wordNext:           wordNext,
-		subWordRubout:      subWordRubout,
-		subWordNext:        subWordNext,
-		cx:                 len(input),
-		xoffset:            0,
-		yanked:             []rune{},
-		input:              input,
-		multi:              opts.Multi,
-		multiLine:          opts.ReadZero && opts.MultiLine,
-		wrap:               opts.Wrap,
-		wrapWord:           opts.WrapWord,
-		sort:               opts.Sort > 0,
-		toggleSort:         opts.ToggleSort,
-		track:              opts.Track,
-		idNth:              opts.IdNth,
-		targetIndex:        minItem.Index(),
-		delimiter:          opts.Delimiter,
-		expect:             opts.Expect,
-		keymap:             opts.Keymap,
-		keymapOrg:          keymapCopy,
-		pressed:            "",
-		printQuery:         opts.PrintQuery,
-		history:            opts.History,
-		margin:             opts.Margin,
-		padding:            opts.Padding,
-		unicode:            opts.Unicode,
-		listenAddr:         opts.ListenAddr,
-		listenUnsafe:       opts.Unsafe,
-		borderShape:        opts.BorderShape,
-		listBorderShape:    opts.ListBorderShape,
-		inputBorderShape:   opts.InputBorderShape,
-		headerBorderShape:  opts.HeaderBorderShape,
-		headerLinesShape:   opts.HeaderLinesShape,
-		footerBorderShape:  opts.FooterBorderShape,
-		borderWidth:        1,
-		listLabel:          nil,
-		listLabelOpts:      opts.ListLabel,
-		borderLabel:        nil,
-		borderLabelOpts:    opts.BorderLabel,
-		previewLabel:       nil,
-		previewLabelOpts:   opts.PreviewLabel,
-		inputLabel:         nil,
-		inputLabelOpts:     opts.InputLabel,
-		headerLabel:        nil,
-		headerLabelOpts:    opts.HeaderLabel,
-		footerLabel:        nil,
-		footerLabelOpts:    opts.FooterLabel,
-		cleanExit:          opts.ClearOnExit,
-		executor:           executor,
-		paused:             opts.Phony,
-		inputless:          opts.Inputless,
-		cycle:              opts.Cycle,
-		highlightLine:      opts.CursorLine,
-		headerVisible:      true,
-		headerFirst:        opts.HeaderFirst,
-		headerLines:        opts.HeaderLines,
-		gap:                opts.Gap,
-		header:             []Item{},
-		footer:             opts.Footer,
-		header0:            opts.Header,
-		ansi:               opts.Ansi,
-		freezeLeft:         opts.FreezeLeft,
-		freezeRight:        opts.FreezeRight,
-		nthAttr:            opts.Theme.Nth.Attr,
-		nth:                opts.Nth,
-		nthCurrent:         opts.Nth,
-		withNthDefault:     opts.WithNthExpr,
-		withNthExpr:        opts.WithNthExpr,
-		withNthEnabled:     opts.WithNth != nil,
-		tabstop:            opts.Tabstop,
-		hasStartActions:    false,
-		hasResultActions:   false,
-		hasFocusActions:    false,
-		hasLoadActions:     false,
-		triggerLoad:        false,
-		reading:            true,
-		running:            util.NewAtomicBool(true),
-		failed:             nil,
-		jumping:            jumpDisabled,
-		jumpLabels:         opts.JumpLabels,
-		printer:            opts.Printer,
-		printsep:           opts.PrintSep,
-		proxyScript:        opts.ProxyScript,
-		setNativeLabel:     nativeLabelSetter(),
-		paneZoomer:         newPaneZoomer(),
-		passMerger:         em,
-		runningCmds:        util.NewConcurrentSet[*runningCmd](),
-		reqBox:             util.NewEventBox(),
-		initialPreviewOpts: preview,
-		previewOpts:        preview,
-		previewBox:         previewBox,
-		eventBox:           eventBox,
-		mutex:              sync.Mutex{},
-		uiMutex:            sync.Mutex{},
-		suppress:           true,
-		slab:               util.MakeSlab(slab16Size, slab32Size),
-		theme:              opts.Theme,
-		startChan:          make(chan int, 1),
-		killChan:           make(chan bool),
-		killedChan:         make(chan bool),
-		serverInputChan:    make(chan []*action, 100),
-		callbackChan:       make(chan versionedCallback, maxBgProcesses),
-		bgQueue:            make(map[action][]func(bool)),
-		bgSemaphore:        make(chan struct{}, maxBgProcesses),
-		bgSemaphores:       make(map[action]chan struct{}),
-		keyChan:            make(chan tui.Event),
-		eventChan:          make(chan tui.Event, 7), // start | (load + result + result-final + zero|one) | (focus) | (resize)
-		timerChan:          make(chan tui.Event),    // unbuffered: every() ticks coalesce when main loop is busy
-		tui:                renderer,
-		ttyDefault:         opts.TtyDefault,
-		ttyin:              ttyin,
-		initFunc:           func() error { return renderer.Init() },
-		executing:          util.NewAtomicBool(false),
-		lastAction:         actStart,
-		lastFocus:          focusedItem{},
-		lastActivity:       time.Now(),
-		numLinesCache:      make(map[int32]numLinesCacheValue),
+		initDelay:         delay,
+		infoCommand:       opts.InfoCommand,
+		infoStyle:         opts.InfoStyle,
+		infoPrefix:        opts.InfoPrefix,
+		ghost:             opts.Ghost,
+		separator:         nil,
+		promptString:      opts.Prompt,
+		queryLen:          [2]int{0, 0},
+		layout:            opts.Layout,
+		fullscreen:        fullscreen,
+		keepRight:         opts.KeepRight,
+		hscroll:           opts.Hscroll,
+		hscrollOff:        opts.HscrollOff,
+		scrollOff:         opts.ScrollOff,
+		pointer:           *opts.Pointer,
+		pointerLen:        uniseg.StringWidth(*opts.Pointer),
+		marker:            *opts.Marker,
+		markerLen:         uniseg.StringWidth(*opts.Marker),
+		markerMultiLine:   *opts.MarkerMulti,
+		wordRubout:        wordRubout,
+		wordNext:          wordNext,
+		subWordRubout:     subWordRubout,
+		subWordNext:       subWordNext,
+		cx:                len(input),
+		xoffset:           0,
+		yanked:            []rune{},
+		input:             input,
+		multi:             opts.Multi,
+		multiLine:         opts.ReadZero && opts.MultiLine,
+		wrap:              opts.Wrap,
+		wrapWord:          opts.WrapWord,
+		sort:              opts.Sort > 0,
+		toggleSort:        opts.ToggleSort,
+		track:             opts.Track,
+		idNth:             opts.IdNth,
+		targetIndex:       minItem.Index(),
+		delimiter:         opts.Delimiter,
+		expect:            opts.Expect,
+		keymap:            opts.Keymap,
+		keymapOrg:         keymapCopy,
+		pressed:           "",
+		printQuery:        opts.PrintQuery,
+		history:           opts.History,
+		margin:            opts.Margin,
+		padding:           opts.Padding,
+		unicode:           opts.Unicode,
+		listenAddr:        opts.ListenAddr,
+		listenUnsafe:      opts.Unsafe,
+		borderShape:       opts.BorderShape,
+		listBorderShape:   opts.ListBorderShape,
+		inputBorderShape:  opts.InputBorderShape,
+		headerBorderShape: opts.HeaderBorderShape,
+		headerLinesShape:  opts.HeaderLinesShape,
+		footerBorderShape: opts.FooterBorderShape,
+		borderWidth:       1,
+		listLabel:         nil,
+		listLabelOpts:     opts.ListLabel,
+		borderLabel:       nil,
+		borderLabelOpts:   opts.BorderLabel,
+		inputLabel:        nil,
+		inputLabelOpts:    opts.InputLabel,
+		headerLabel:       nil,
+		headerLabelOpts:   opts.HeaderLabel,
+		footerLabel:       nil,
+		footerLabelOpts:   opts.FooterLabel,
+		cleanExit:         opts.ClearOnExit,
+		executor:          executor,
+		paused:            opts.Phony,
+		inputless:         opts.Inputless,
+		cycle:             opts.Cycle,
+		highlightLine:     opts.CursorLine,
+		headerVisible:     true,
+		headerFirst:       opts.HeaderFirst,
+		headerLines:       opts.HeaderLines,
+		gap:               opts.Gap,
+		header:            []Item{},
+		footer:            opts.Footer,
+		header0:           opts.Header,
+		ansi:              opts.Ansi,
+		freezeLeft:        opts.FreezeLeft,
+		freezeRight:       opts.FreezeRight,
+		nthAttr:           opts.Theme.Nth.Attr,
+		nth:               opts.Nth,
+		nthCurrent:        opts.Nth,
+		withNthDefault:    opts.WithNthExpr,
+		withNthExpr:       opts.WithNthExpr,
+		withNthEnabled:    opts.WithNth != nil,
+		tabstop:           opts.Tabstop,
+		hasStartActions:   false,
+		hasResultActions:  false,
+		hasFocusActions:   false,
+		hasLoadActions:    false,
+		triggerLoad:       false,
+		reading:           true,
+		running:           util.NewAtomicBool(true),
+		failed:            nil,
+		jumping:           jumpDisabled,
+		jumpLabels:        opts.JumpLabels,
+		printer:           opts.Printer,
+		printsep:          opts.PrintSep,
+		proxyScript:       opts.ProxyScript,
+		setNativeLabel:    nativeLabelSetter(),
+		paneZoomer:        newPaneZoomer(),
+		passMerger:        em,
+		runningCmds:       util.NewConcurrentSet[*runningCmd](),
+		reqBox:            util.NewEventBox(),
+		eventBox:          eventBox,
+		mutex:             sync.Mutex{},
+		uiMutex:           sync.Mutex{},
+		suppress:          true,
+		slab:              util.MakeSlab(slab16Size, slab32Size),
+		theme:             opts.Theme,
+		startChan:         make(chan int, 1),
+		serverInputChan:   make(chan []*action, 100),
+		callbackChan:      make(chan versionedCallback, maxBgProcesses),
+		bgQueue:           make(map[action][]func(bool)),
+		bgSemaphore:       make(chan struct{}, maxBgProcesses),
+		bgSemaphores:      make(map[action]chan struct{}),
+		keyChan:           make(chan tui.Event),
+		eventChan:         make(chan tui.Event, 7), // start | (load + result + result-final + zero|one) | (focus) | (resize)
+		timerChan:         make(chan tui.Event),    // unbuffered: every() ticks coalesce when main loop is busy
+		tui:               renderer,
+		ttyDefault:        opts.TtyDefault,
+		ttyin:             ttyin,
+		initFunc:          func() error { return renderer.Init() },
+		executing:         util.NewAtomicBool(false),
+		lastAction:        action{t: actStart},
+		lastFocus:         focusedItem{},
+		lastActivity:      time.Now(),
+		numLinesCache:     make(map[int32]numLinesCacheValue),
 		// The initial load counts as a search in progress ('start:wait').
 		// Set before the reader starts so the first final result clears it.
 		wait: waitState{searching: true}}
-	t.activePreviewOpts = &t.previewOpts
+	t.primary.init(&t, opts.Preview, opts.PreviewLabel, previewBox)
+	t.previews = []*previewPane{&t.primary}
+	if opts.Preview2.command != "" || opts.Preview2Label.label != "" || mayTriggerPreview(opts, true) {
+		second := &previewPane{}
+		second.init(&t, opts.Preview2, opts.Preview2Label, util.NewEventBox())
+		t.previews = append(t.previews, second)
+	}
 	if opts.AcceptNth != nil {
 		t.acceptNth = opts.AcceptNth(t.delimiter)
 	}
@@ -1290,7 +1235,9 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 	// Labels
 	t.listLabel, t.listLabelLen = t.ansiLabelPrinter(opts.ListLabel.label, &tui.ColListLabel, false)
 	t.borderLabel, t.borderLabelLen = t.ansiLabelPrinter(opts.BorderLabel.label, &tui.ColBorderLabel, false)
-	t.previewLabel, t.previewLabelLen = t.ansiLabelPrinter(opts.PreviewLabel.label, &tui.ColPreviewLabel, false)
+	for _, pane := range t.previews {
+		pane.label, pane.labelLen = t.ansiLabelPrinter(pane.labelOpts.label, pane.labelColor, false)
+	}
 	t.inputLabel, t.inputLabelLen = t.ansiLabelPrinter(opts.InputLabel.label, &tui.ColInputLabel, false)
 	t.headerLabel, t.headerLabelLen = t.ansiLabelPrinter(opts.HeaderLabel.label, &tui.ColHeaderLabel, false)
 	t.footerLabel, t.footerLabelLen = t.ansiLabelPrinter(opts.FooterLabel.label, &tui.ColFooterLabel, false)
@@ -1386,26 +1333,26 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		t.wrapSign = *opts.WrapSign
 	}
 	t.wrapSign, t.wrapSignWidth = t.processTabsStr(t.wrapSign, 0)
-	t.previewWrapSign = t.wrapSign
-	t.previewWrapSignWidth = t.wrapSignWidth
-	if opts.PreviewWrapSign != nil {
-		t.previewWrapSign, t.previewWrapSignWidth = t.processTabsStr(*opts.PreviewWrapSign, 0)
-	}
-	if opts.Scrollbar == nil {
-		if t.unicode && t.borderWidth == 1 {
-			t.scrollbar = "│"
-		} else {
-			t.scrollbar = "|"
+	for _, pane := range t.previews {
+		sign := opts.PreviewWrapSign
+		if pane != &t.primary {
+			sign = opts.Preview2WrapSign
 		}
-		t.previewScrollbar = t.scrollbar
-	} else {
-		runes := []rune(*opts.Scrollbar)
-		if len(runes) > 0 {
-			t.scrollbar = string(runes[0])
-			t.previewScrollbar = t.scrollbar
-			if len(runes) > 1 {
-				t.previewScrollbar = string(runes[1])
-			}
+		pane.wrapSign, pane.wrapSignWidth = t.wrapSign, t.wrapSignWidth
+		if sign != nil {
+			pane.wrapSign, pane.wrapSignWidth = t.processTabsStr(*sign, 0)
+		}
+	}
+	scrollbars := []rune{'|'}
+	if opts.Scrollbar != nil {
+		scrollbars = []rune(*opts.Scrollbar)
+	} else if t.unicode && t.borderWidth == 1 {
+		scrollbars[0] = '│'
+	}
+	if len(scrollbars) > 0 {
+		t.scrollbar = string(scrollbars[0])
+		for i, pane := range t.previews {
+			pane.scrollbar = string(scrollbars[min(i+1, len(scrollbars)-1)])
 		}
 	}
 
@@ -1445,15 +1392,27 @@ func (t *Terminal) deferActivation() bool {
 }
 
 func (t *Terminal) environ() []string {
-	return t.environImpl(false)
+	return t.environImpl(nil)
 }
 
-func (t *Terminal) environForPreview() []string {
-	return t.environImpl(true)
+// A nested fzf can inherit geometry for a hidden or missing preview.
+func isPreviewEnv(entry string) bool {
+	key, _, _ := strings.Cut(entry, "=")
+	if util.IsWindows() {
+		key = strings.ToUpper(key)
+	}
+	switch key {
+	case "FZF_PREVIEW_LABEL", "FZF_PREVIEW_LINES", "FZF_PREVIEW_COLUMNS", "FZF_PREVIEW_TOP", "FZF_PREVIEW_LEFT",
+		"FZF_PREVIEW2_LABEL", "FZF_PREVIEW2_LINES", "FZF_PREVIEW2_COLUMNS", "FZF_PREVIEW2_TOP", "FZF_PREVIEW2_LEFT":
+		return true
+	}
+	return false
 }
 
-func (t *Terminal) environImpl(forPreview bool) []string {
-	env := os.Environ()
+// Preview commands receive their own geometry under the original names
+// so the same script can be used in either pane.
+func (t *Terminal) environImpl(target *previewPane) []string {
+	env := slices.DeleteFunc(os.Environ(), isPreviewEnv)
 	if t.listenAddr != nil && len(t.listenAddr.sock) > 0 {
 		env = append(env, "FZF_SOCK="+t.listenAddr.sock)
 	}
@@ -1469,7 +1428,7 @@ func (t *Terminal) environImpl(forPreview bool) []string {
 	env = append(env, "FZF_PROMPT="+string(t.promptString))
 	env = append(env, "FZF_GHOST="+string(t.ghost))
 	env = append(env, "FZF_POINTER="+string(t.pointer))
-	env = append(env, "FZF_PREVIEW_LABEL="+t.previewLabelOpts.label)
+
 	env = append(env, "FZF_BORDER_LABEL="+t.borderLabelOpts.label)
 	env = append(env, "FZF_LIST_LABEL="+t.listLabelOpts.label)
 	env = append(env, "FZF_INPUT_LABEL="+t.inputLabelOpts.label)
@@ -1527,21 +1486,27 @@ func (t *Terminal) environImpl(forPreview bool) []string {
 	env = t.addClickHeaderWord(env)
 	env = t.addClickFooterWord(env)
 
-	// Add preview environment variables if preview is enabled
-	pwindowSize := t.pwindowSize()
-	if pwindowSize.Lines > 0 {
-		lines := fmt.Sprintf("LINES=%d", pwindowSize.Lines)
-		columns := fmt.Sprintf("COLUMNS=%d", pwindowSize.Columns)
-		if forPreview {
-			env = append(env, lines)
-			env = append(env, columns)
+	addPreview := func(pane *previewPane, prefix string) {
+		env = append(env, prefix+"LABEL="+pane.labelOpts.label)
+		if pane.hasPreviewWindow() {
+			lines := fmt.Sprintf("LINES=%d", pane.window.Height())
+			columns := fmt.Sprintf("COLUMNS=%d", pane.window.Width())
+			if target != nil {
+				env = append(env, lines, columns)
+			}
+			env = append(env, prefix+lines, prefix+columns,
+				fmt.Sprintf("%sTOP=%d", prefix, t.tui.Top()+pane.window.Top()),
+				fmt.Sprintf("%sLEFT=%d", prefix, pane.window.Left()))
 		}
-		env = append(env, "FZF_PREVIEW_"+lines)
-		env = append(env, "FZF_PREVIEW_"+columns)
-		env = append(env, fmt.Sprintf("FZF_PREVIEW_TOP=%d", t.tui.Top()+t.pwindow.Top()))
-		env = append(env, fmt.Sprintf("FZF_PREVIEW_LEFT=%d", t.pwindow.Left()))
 	}
-
+	if target != nil {
+		addPreview(target, "FZF_PREVIEW_")
+	} else {
+		addPreview(&t.primary, "FZF_PREVIEW_")
+		if second := t.secondaryPreview(); second != nil {
+			addPreview(second, "FZF_PREVIEW2_")
+		}
+	}
 	return env
 }
 
@@ -1649,7 +1614,7 @@ func (t *Terminal) adaptiveHeight(items, limit int) int {
 	if !t.needPreviewWindow() {
 		return heightFor(nil)
 	}
-	primary := &t.previewOpts
+	primary := &t.primary.opts
 	height := heightFor(primary)
 	usesPrimary := func(h int) bool {
 		opts, _ := t.windowLayout(width, h, true)
@@ -1788,7 +1753,7 @@ func (t *Terminal) parsePrompt(prompt string) (func(), int) {
 }
 
 func (t *Terminal) noSeparatorLine() bool {
-	return t.inputless || noSeparatorLine(t.infoStyle, t.separatorLength(t.activePreviewOpts) > 0)
+	return t.inputless || noSeparatorLine(t.infoStyle, t.separatorLength(t.primary.activeOpts) > 0)
 }
 
 // Effective length of the horizontal separator. The default separator is
@@ -1833,14 +1798,14 @@ func (t *Terminal) separatedByBorder(active *previewOpts) bool {
 	// A preview window at 'next' position sits right next to the input
 	// section, in front of the sections handled below
 	anyNext := false
-	for po := &t.previewOpts; po != nil; po = po.alternative {
+	for po := &t.primary.opts; po != nil; po = po.alternative {
 		if po.position == posNext {
 			anyNext = true
 			break
 		}
 	}
-	if anyNext && t.hasPreviewer() {
-		if len(t.previewOpts.command) == 0 {
+	if anyNext && t.primary.hasPreviewer() {
+		if len(t.primary.opts.command) == 0 {
 			// No preview command, so no preview window is normally shown, but
 			// the preview(...) action can still display one at any time
 			return false
@@ -1849,7 +1814,7 @@ func (t *Terminal) separatedByBorder(active *previewOpts) bool {
 		// threshold (active == nil), keep counting a border that replaced
 		// the separator before hide-preview. Restore the separator when
 		// drawing that hidden layout.
-		for po := &t.previewOpts; po != nil; po = po.alternative {
+		for po := &t.primary.opts; po != nil; po = po.alternative {
 			hidden := po.hidden && (!po.wasSeparator || po == active)
 			if po.position != posNext || hidden || po.size.size == 0 || !t.borderFacingInput(po.Border(t.layout)) {
 				return false
@@ -1865,7 +1830,7 @@ func (t *Terminal) separatedByBorder(active *previewOpts) bool {
 	// above returns otherwise), and without a previewer the position is
 	// resolved from the first spec alone, so a 'next' in a threshold
 	// alternative does not count.
-	hasInputWindow := t.previewOpts.position == posNext || t.inputBorderShape.Visible() || hasHeaderWindow || hasHeaderLinesWindow
+	hasInputWindow := t.primary.opts.position == posNext || t.inputBorderShape.Visible() || hasHeaderWindow || hasHeaderLinesWindow
 	if !hasInputWindow {
 		// The input section is embedded in the list window and no border
 		// separates the two
@@ -2562,7 +2527,7 @@ func (t *Terminal) fitLayout(screenWidth, screenHeight int, preview *previewOpts
 // of the previous frame and any manual resize. If the alternative wins,
 // fit the original margins and padding to its own minimum dimensions.
 func (t *Terminal) windowLayout(width, height int, withPreview bool) (*previewOpts, layoutSize) {
-	opts := &t.previewOpts
+	opts := &t.primary.opts
 	reserveListRow := t.needsListRow()
 	if withPreview && opts.size.size > 0 && opts.alternative != nil {
 		// Test with the preview shown and one result row reserved. Hiding
@@ -2737,25 +2702,25 @@ func (t *Terminal) placeInlineStack(slots []inlineSlot, startRow int, onTop bool
 	}
 }
 
-func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
+// The pane targeted by change-preview-window or change-preview2-window
+// applies its new scroll settings after resizing. Only adjust other panes here.
+func (t *Terminal) resizeWindows(changing *previewPane, redrawBorder bool) {
 	t.clearNumLinesCache()
-	wasActive := t.previewActive()
+	wasActive := t.primary.active
 	needPreview := t.needPreviewWindow()
-	// A one-off preview can be running at size zero with no window.
-	forcePreview := mode == previewForce || mode == previewKeep && t.previewMode == previewForce
 
 	screenWidth, screenHeight := t.tui.MaxX(), t.tui.MaxY()
-	opts, layout := t.windowLayout(screenWidth, screenHeight, needPreview || forcePreview)
+	opts, layout := t.windowLayout(screenWidth, screenHeight, needPreview || t.primary.forced)
 	// Only preview(...) can override hidden. Check the newly selected layout.
-	if mode == previewKeep && forcePreview && opts.hidden {
-		forcePreview = false
+	if changing == &t.primary && t.primary.forced && opts.hidden {
+		t.primary.forced = false
 		if !needPreview {
 			opts, layout = t.windowLayout(screenWidth, screenHeight, false)
 		}
-	} else if forcePreview && opts.hidden {
+	} else if t.primary.forced && opts.hidden {
 		// Keep sharing the original alternative so explicit toggles survive
 		// a reset. Only this temporary reveal is undone.
-		if opts == t.initialPreviewOpts.alternative {
+		if opts == t.primary.initialOpts.alternative {
 			opts.restoreHidden = true
 		}
 		// Revealing a preview can change the margins. A border at 'next'
@@ -2810,16 +2775,12 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	if t.inputBorder != nil {
 		t.inputBorder = nil
 	}
-	if t.pborder != nil {
-		t.pborder = nil
+	previousPreview := t.primary.activeOpts
+	second := t.secondaryPreview()
+	for _, pane := range t.previews {
+		pane.border, pane.window = nil, nil
+		pane.rendered.version = 0
 	}
-	previousPreview := t.activePreviewOpts
-	hadPreviewWindow := t.hasPreviewWindow()
-	if hadPreviewWindow {
-		t.pwindow = nil
-	}
-	// Reset preview version so that full redraw occurs
-	t.previewed.version = 0
 
 	bw := t.borderWidth
 	offsets := [4]int{} // TRWH
@@ -2854,10 +2815,6 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	hasHeaderWindow := t.hasHeaderWindow()
 	hasFooterWindow := len(t.footer) > 0
 	hasHeaderLinesWindow, headerLinesShape := t.determineHeaderLinesShape()
-	t.previewMode = previewAuto
-	if forcePreview {
-		t.previewMode = previewForce
-	}
 	hasInputWindow := !t.inputless && (t.inputBorderShape.Visible() || hasHeaderWindow || hasHeaderLinesWindow || opts.position == posNext)
 	inputBorderHeight := 0
 	if hasInputWindow {
@@ -3005,7 +2962,6 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 		(!t.headerVisible || !t.headerBorderShape.HasRight() || t.visibleHeaderLines() == 0)
 
 	// Set up preview window
-	cleanLeft := []int{}
 	// previewNextSize is pheight when the preview is placed adjacent to
 	// the input (position == "next"); inputBorderTop() reads it through the
 	// closure to push input past the preview band.
@@ -3050,38 +3006,14 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 		}
 		return 0
 	}
-	t.activePreviewOpts = opts
-	if needPreview || forcePreview {
+	t.primary.activeOpts = opts
+	if needPreview || t.primary.forced {
 		if opts.size.size > 0 && !opts.hidden {
 			size := opts.size
 			if opts.dragSize > 0 {
 				size = sizeSpec{float64(opts.dragSize), false}
 			}
 			previewSize, minimum := t.computePreviewSize(opts, size, layout)
-			createPreviewWindow := func(y int, x int, w int, h int) {
-				pwidth := w
-				pheight := h
-				shape := opts.Border(t.layout)
-				previewBorder := tui.MakeBorderStyle(shape, t.unicode)
-				t.pborder = t.tui.NewWindow(y, x, w, h, tui.WindowPreview, previewBorder, false)
-				pwidth -= borderColumns(shape, bw)
-				pheight -= borderLines(shape)
-				if shape.HasLeft() {
-					x += 1 + bw
-				}
-				if shape.HasTop() {
-					y += 1
-				}
-				if len(t.scrollbar) > 0 && !shape.HasRight() {
-					// Need a column to show scrollbar
-					pwidth -= 1
-				}
-				t.pwindow = t.tui.NewWindow(y, x, pwidth, pheight, tui.WindowPreview, noBorder, true)
-				t.pwindow.SetWrapSign(t.previewWrapSign, t.previewWrapSignWidth)
-				if !hadPreviewWindow {
-					t.pwindow.Erase()
-				}
-			}
 			if opts.aboveOrBelow() {
 				listStickToRight = listStickToRight && !opts.Border(t.layout).HasRight()
 				if listStickToRight {
@@ -3097,12 +3029,12 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					innerBorderFn(marginInt[0]+pheight, marginInt[3], width, height-pheight)
 					t.window = t.tui.NewWindow(
 						innerMarginInt[0]+pheight+shift+inlineTopLines, innerMarginInt[3], innerWidth, innerHeight-pheight-shrink-inlineTopLines-inlineBottomLines, tui.WindowList, noBorder, true)
-					createPreviewWindow(marginInt[0], marginInt[3], width, pheight)
+					t.createPreviewWindows(marginInt[0], marginInt[3], width, pheight)
 				} else {
 					innerBorderFn(marginInt[0], marginInt[3], width, height-pheight)
 					t.window = t.tui.NewWindow(
 						innerMarginInt[0]+shift+inlineTopLines, innerMarginInt[3], innerWidth, innerHeight-pheight-shrink-inlineTopLines-inlineBottomLines, tui.WindowList, noBorder, true)
-					createPreviewWindow(marginInt[0]+height-pheight, marginInt[3], width, pheight)
+					t.createPreviewWindows(marginInt[0]+height-pheight, marginInt[3], width, pheight)
 				}
 			case posNext:
 				pheight := previewSize
@@ -3115,7 +3047,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					innerBorderFn(marginInt[0]+pheight, marginInt[3], width, height-pheight)
 					t.window = t.tui.NewWindow(
 						innerMarginInt[0]+pheight+shift+inlineTopLines, innerMarginInt[3], innerWidth, innerHeight-pheight-shrink-inlineTopLines-inlineBottomLines, tui.WindowList, noBorder, true)
-					createPreviewWindow(inputBorderTop()+inputBorderHeight, marginInt[3], width, pheight)
+					t.createPreviewWindows(inputBorderTop()+inputBorderHeight, marginInt[3], width, pheight)
 				} else {
 					// [list]([header])[preview][input][(header)]: reuse posDown's
 					// wborder/list math; input is pushed down by pheight in its
@@ -3123,7 +3055,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					innerBorderFn(marginInt[0], marginInt[3], width, height-pheight)
 					t.window = t.tui.NewWindow(
 						innerMarginInt[0]+shift+inlineTopLines, innerMarginInt[3], innerWidth, innerHeight-pheight-shrink-inlineTopLines-inlineBottomLines, tui.WindowList, noBorder, true)
-					createPreviewWindow(inputBorderTop()-pheight, marginInt[3], width, pheight)
+					t.createPreviewWindows(inputBorderTop()-pheight, marginInt[3], width, pheight)
 				}
 			case posLeft, posRight:
 				pwidth := previewSize
@@ -3141,18 +3073,8 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					t.window = t.tui.NewWindow(
 						innerMarginInt[0]+shift+inlineTopLines, innerMarginInt[3]+pwidth+m, innerWidth-pwidth-m, innerHeight-shrink-inlineTopLines-inlineBottomLines, tui.WindowList, noBorder, true)
 
-					// Clear characters on the margin
-					// fzf --bind 'space:toggle-preview' --preview ':' --preview-window left,1,border-none --footer-border --footer f --header h --header-border
-					if !opts.Border(t.layout).HasRight() {
-						cleanLeft = append(cleanLeft, -2)
-					}
-					// fzf --bind 'space:toggle-preview' --preview ':' --preview-window left,1 --footer-border --footer f --header h --header-border
-					if !hasListBorder {
-						cleanLeft = append(cleanLeft, -1)
-					}
-
 					innerBorderFn(marginInt[0], marginInt[3]+pwidth, width-pwidth, height)
-					createPreviewWindow(marginInt[0], marginInt[3], pwidth, height)
+					t.createPreviewWindows(marginInt[0], marginInt[3], pwidth, height)
 				} else {
 					// NOTE: Relaxed condition for the following cases
 					//  fzf --preview 'seq 500' --preview-window border-left --border
@@ -3167,16 +3089,35 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 					t.window = t.tui.NewWindow(
 						innerMarginInt[0]+shift+inlineTopLines, innerMarginInt[3], innerWidth-pwidth, innerHeight-shrink-inlineTopLines-inlineBottomLines, tui.WindowList, noBorder, true)
 					x := marginInt[3] + width - pwidth
-					createPreviewWindow(marginInt[0], x, pwidth, height)
+					t.createPreviewWindows(marginInt[0], x, pwidth, height)
 				}
 			}
 		}
 	}
 
-	// change-preview-window applies the new settings itself, including
-	// when it can reuse the window without resizing it.
-	if mode != previewKeep && wasActive && t.previewActive() {
-		t.updatePreviewScroll(previousPreview, false)
+	// Determine activity after both windows have been laid out. Options
+	// may already have changed, so use the previous layout's saved state.
+	t.primary.active = t.primary.shouldRun()
+	if wasActive && !t.primary.active {
+		t.primary.discard()
+	} else if changing != &t.primary && wasActive {
+		t.primary.updatePreviewScroll(previousPreview, false)
+	}
+	if second != nil {
+		wasActive := second.active
+		second.active = t.primary.hasPreviewWindow() && second.shouldRun()
+		switch {
+		case !second.active:
+			// A one-off command has no default to run on reopening.
+			second.forced = false
+			if wasActive {
+				second.discard()
+			}
+		case !wasActive:
+			second.listVersion = -1
+		case changing != second:
+			second.updatePreviewScroll(second.activeOpts, false)
+		}
 	}
 
 	// Without preview window
@@ -3340,14 +3281,15 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 		t.footerWindow = createInnerWindow(t.footerBorder, t.footerBorderShape, tui.WindowFooter, 0)
 	}
 
-	for _, w := range []tui.Window{t.window, t.headerBorder, t.headerLinesBorder, t.footerBorder, t.inputBorder} {
-		if w == nil {
-			continue
-		}
-
-		for y := 0; y < w.Height(); y++ {
-			for _, left := range cleanLeft {
-				w.Move(y, left)
+	// Clear just the one-column gap beside a left preview, using each
+	// section's background. Each pane draws its own right edge.
+	if t.primary.hasPreviewWindow() && opts.position == posLeft && !hasListBorder {
+		for _, w := range []tui.Window{t.window, t.headerBorder, t.headerLinesBorder, t.footerBorder, t.inputBorder} {
+			if w == nil {
+				continue
+			}
+			for y := 0; y < w.Height(); y++ {
+				w.Move(y, -1)
 				w.Print(" ")
 			}
 		}
@@ -3369,7 +3311,7 @@ func (t *Terminal) resizeWindows(mode previewMode, redrawBorder bool) {
 	}
 	t.printLabel(t.wborder, listLabel, t.listLabelOpts, listLabelLen, t.listBorderShape, false)
 	t.printLabel(t.border, t.borderLabel, t.borderLabelOpts, t.borderLabelLen, t.borderShape, false)
-	t.printLabel(t.pborder, t.previewLabel, t.previewLabelOpts, t.previewLabelLen, t.activePreviewOpts.Border(t.layout), false)
+	t.printPreviewLabels(false)
 	t.printLabel(t.inputBorder, t.inputLabel, t.inputLabelOpts, t.inputLabelLen, t.inputBorderShape, false)
 	t.printLabel(t.headerBorder, t.headerLabel, t.headerLabelOpts, t.headerLabelLen, t.headerBorderShape, false)
 	t.printLabel(t.footerBorder, t.footerLabel, t.footerLabelOpts, t.footerLabelLen, t.footerBorderShape, false)
@@ -3388,7 +3330,7 @@ func (t *Terminal) printLabelAt(window tui.Window, render labelPrinter, opts lab
 	} else if opts.column < 0 {
 		col = max(0, window.Width()+opts.column+1-length)
 	} else {
-		col = min(opts.column-1, window.Width()-length)
+		col = max(0, min(opts.column-1, window.Width()-length))
 	}
 	window.Move(row, col)
 	render(window, window.Width())
@@ -3398,17 +3340,17 @@ func (t *Terminal) printLabel(window tui.Window, render labelPrinter, opts label
 	if window == nil || window.Height() == 0 {
 		return
 	}
-	switch borderShape {
-	case tui.BorderHorizontal, tui.BorderTop, tui.BorderBottom, tui.BorderRounded, tui.BorderSharp, tui.BorderBold, tui.BorderBlock, tui.BorderThinBlock, tui.BorderDouble, tui.BorderDashed:
-		if redrawBorder {
-			window.DrawHBorder()
-		}
-		row := 0
-		if borderShape == tui.BorderBottom || opts.bottom {
-			row = window.Height() - 1
-		}
-		t.printLabelAt(window, render, opts, length, row)
+	if borderShape == tui.BorderUndefined || !borderShape.HasTop() && !borderShape.HasBottom() {
+		return
 	}
+	if redrawBorder {
+		window.DrawHBorder()
+	}
+	row := 0
+	if !borderShape.HasTop() || opts.bottom && borderShape.HasBottom() {
+		row = window.Height() - 1
+	}
+	t.printLabelAt(window, render, opts, length, row)
 }
 
 func (t *Terminal) move(y int, x int, clear bool) {
@@ -3539,7 +3481,7 @@ func (t *Terminal) printInfoImpl() {
 	}
 	pos := 0
 	line := 0
-	separatorLen := t.separatorLength(t.activePreviewOpts)
+	separatorLen := t.separatorLength(t.primary.activeOpts)
 	maxHeight := t.window.Height()
 	move := func(y int, x int, clear bool) bool {
 		if y < 0 || y >= maxHeight {
@@ -4698,28 +4640,28 @@ func (t *Terminal) printColoredString(window tui.Window, text []rune, offsets []
 	}
 }
 
-func (t *Terminal) renderPreviewSpinner() {
-	numLines := len(t.previewer.lines)
-	spin := t.previewer.spinner
-	if len(spin) > 0 || t.previewed.scrollable {
-		maxWidth := t.pwindow.Width()
-		if !t.previewed.scrollable || !t.activePreviewOpts.info {
+func (pane *previewPane) renderPreviewSpinner() {
+	numLines := len(pane.output.lines)
+	spin := pane.output.spinner
+	if len(spin) > 0 || pane.rendered.scrollable {
+		maxWidth := pane.window.Width()
+		if !pane.rendered.scrollable || !pane.activeOpts.info {
 			if maxWidth > 0 {
-				t.pwindow.Move(0, maxWidth-1)
-				t.pwindow.CPrint(tui.ColPreviewSpinner, spin)
+				pane.window.Move(0, maxWidth-1)
+				pane.window.CPrint(*pane.spinnerColor, spin)
 			}
 		} else {
-			offsetString := fmt.Sprintf("%d/%d", t.previewed.offset+1, numLines)
+			offsetString := fmt.Sprintf("%d/%d", pane.rendered.offset+1, numLines)
 			if len(spin) > 0 {
 				spin += " "
 				maxWidth -= 2
 			}
-			offsetRunes, _ := t.trimRight([]rune(offsetString), maxWidth)
-			pos := maxWidth - t.displayWidth(offsetRunes)
-			t.pwindow.Move(0, pos)
+			offsetRunes, _ := pane.term.trimRight([]rune(offsetString), maxWidth)
+			pos := maxWidth - pane.term.displayWidth(offsetRunes)
+			pane.window.Move(0, pos)
 			if maxWidth > 0 {
-				t.pwindow.CPrint(tui.ColPreviewSpinner, spin)
-				t.pwindow.CPrint(tui.ColInfo.WithAttr(tui.Reverse), string(offsetRunes))
+				pane.window.CPrint(*pane.spinnerColor, spin)
+				pane.window.CPrint(tui.ColInfo.WithAttr(tui.Reverse), string(offsetRunes))
 			}
 		}
 	}
@@ -4727,18 +4669,18 @@ func (t *Terminal) renderPreviewSpinner() {
 
 // A header line can wrap across rows or take none (e.g. a Kitty transmission).
 // Leave at least one body line in the output and one row in the window.
-func (t *Terminal) previewHeaderSize(lines []string) (int, int) {
-	if !t.hasPreviewWindow() {
+func (pane *previewPane) previewHeaderSize(lines []string) (int, int) {
+	if !pane.hasPreviewWindow() {
 		return 0, 0
 	}
-	n := t.activePreviewOpts.headerLines
+	n := pane.activeOpts.headerLines
 	if n == 0 || n >= len(lines) {
 		return 0, 0
 	}
-	height := t.pwindow.Height()
+	height := pane.window.Height()
 	rows := 0
 	for _, line := range lines[:n] {
-		lineRows, _ := t.previewLineHeight(line)
+		lineRows, _ := pane.previewLineHeight(line)
 		rows += lineRows
 		if rows >= height {
 			return 0, 0
@@ -4751,54 +4693,54 @@ func (t *Terminal) previewHeaderSize(lines []string) (int, int) {
 	return n, rows
 }
 
-func (t *Terminal) renderPreviewArea(delayed bool) {
-	height := t.pwindow.Height()
-	body := t.previewer.lines
-	scroll := t.previewScroll()
+func (pane *previewPane) renderPreviewArea(delayed bool) {
+	height := pane.window.Height()
+	body := pane.output.lines
+	scroll := pane.previewScroll()
 	headerLines := scroll.headerLines
 	// Keep the requested line in case the header shrinks or more output
 	// makes a blank line after an image part of the body again.
-	offset := scroll.constrain(t.previewer.offset)
-	unchanged := delayed || (t.previewed.filled || len(body) == t.previewed.numLines) &&
-		t.previewer.version == t.previewed.version &&
-		offset == t.previewed.offset
-	t.previewed.offset = offset
-	t.previewed.scrollable = !delayed && scroll.scrollable(offset)
-	if t.previewed.wipe && t.previewed.version != t.previewer.version {
-		t.previewed.wipe = false
-		t.previewed.filled = false
-		t.pwindow.Erase()
+	offset := scroll.constrain(pane.output.offset)
+	unchanged := delayed || (pane.rendered.filled || len(body) == pane.rendered.numLines) &&
+		pane.output.version == pane.rendered.version &&
+		offset == pane.rendered.offset
+	pane.rendered.offset = offset
+	pane.rendered.scrollable = !delayed && scroll.scrollable(offset)
+	if pane.rendered.wipe && pane.rendered.version != pane.output.version {
+		pane.rendered.wipe = false
+		pane.rendered.filled = false
+		pane.window.Erase()
 	} else if unchanged {
-		t.pwindow.MoveAndClear(0, 0) // Clear scroll offset display
+		pane.window.MoveAndClear(0, 0) // Clear scroll offset display
 	} else {
-		t.previewed.filled = false
+		pane.rendered.filled = false
 		// We don't erase the window here to avoid flickering during scroll.
 		// However, tcell renderer uses double-buffering technique and there's no
 		// flickering. So we just erase the window and make the rest of the code
 		// simpler.
-		if !t.pwindow.EraseMaybe() {
-			t.pwindow.DrawBorder()
-			t.pwindow.Move(0, 0)
+		if !pane.window.EraseMaybe() {
+			pane.window.DrawBorder()
+			pane.window.Move(0, 0)
 		}
 	}
 
 	if headerLines > 0 {
-		t.renderPreviewText(height, body[:headerLines], 0, false)
-		t.pwindow.MoveAndClear(t.pwindow.Y(), 0)
+		pane.renderPreviewText(height, body[:headerLines], 0, false)
+		pane.window.MoveAndClear(pane.window.Y(), 0)
 		body = body[headerLines:]
 	}
-	t.renderPreviewText(height, body, headerLines-offset, unchanged)
+	pane.renderPreviewText(height, body, headerLines-offset, unchanged)
 
 	if !unchanged {
-		t.pwindow.FinishFill()
+		pane.window.FinishFill()
 	}
 
-	if len(t.scrollbar) == 0 {
+	if len(pane.term.scrollbar) == 0 {
 		return
 	}
 
 	barLength, barStart := scroll.scrollbar(offset)
-	t.renderPreviewScrollbar(scroll.headerRows, barLength, barStart)
+	pane.renderPreviewScrollbar(scroll.headerRows, barLength, barStart)
 }
 
 func (t *Terminal) makeImageBorder(width int, top bool) string {
@@ -5142,30 +5084,30 @@ func (t *Terminal) splitOnIND(line string) []string {
 
 // Apply the selected layout's scroll settings without relying on the old
 // window's scrollable flag. A resize alone should not resume paused following.
-func (t *Terminal) updatePreviewScroll(previous *previewOpts, resumeFollow bool) {
-	if resumeFollow || previous.follow != t.activePreviewOpts.follow {
-		t.previewer.following.Force(t.activePreviewOpts.follow)
+func (pane *previewPane) updatePreviewScroll(previous *previewOpts, resumeFollow bool) {
+	if resumeFollow || previous.follow != pane.activeOpts.follow {
+		pane.output.following.Force(pane.activeOpts.follow)
 	}
 	// Follow ignores the scroll expression. Apply it when leaving follow
 	// even if the new layout inherited the same expression.
 	previousScroll := previous.scroll
-	if previous.follow && !t.activePreviewOpts.follow {
+	if previous.follow && !pane.activeOpts.follow {
 		previousScroll = ""
 	}
-	if previousScroll != t.activePreviewOpts.scroll {
-		t.previewer.offsetPending = true
+	if previousScroll != pane.activeOpts.scroll {
+		pane.output.offsetPending = true
 	}
-	if !t.hasPreviewWindow() || len(t.previewer.lines) == 0 {
+	if !pane.hasPreviewWindow() || len(pane.output.lines) == 0 {
 		return
 	}
-	if t.previewer.following.Enabled() {
-		t.previewer.offsetPending = false
-		t.previewer.offset = t.previewScroll().bottom
+	if pane.output.following.Enabled() {
+		pane.output.offsetPending = false
+		pane.output.offset = pane.previewScroll().bottom
 		return
 	}
-	if t.previewer.offsetPending {
-		t.previewer.offset, t.previewer.offsetPending = t.evaluateScrollOffset(t.previewer.previewResult)
-		t.previewer.offset = min(t.previewer.offset, len(t.previewer.lines)-1)
+	if pane.output.offsetPending {
+		pane.output.offset, pane.output.offsetPending = pane.evaluateScrollOffset(pane.output.previewResult)
+		pane.output.offset = min(pane.output.offset, len(pane.output.lines)-1)
 	}
 }
 
@@ -5190,16 +5132,16 @@ type previewScrollKey struct {
 	wrapWord    bool
 }
 
-func (t *Terminal) previewScroll() previewScroll {
+func (pane *previewPane) previewScroll() previewScroll {
 	// Output only grows within a version. A new command or a clear starts
 	// another version. Scrolling and spinner ticks can reuse the last page.
-	opts := t.activePreviewOpts
+	opts := pane.activeOpts
 	key := previewScrollKey{
-		version: t.previewer.version, numLines: len(t.previewer.lines),
-		width: t.pwindow.Width(), height: t.pwindow.Height(), termSize: t.termSize,
+		version: pane.output.version, numLines: len(pane.output.lines),
+		width: pane.window.Width(), height: pane.window.Height(), termSize: pane.term.termSize,
 		headerLines: opts.headerLines, wrap: opts.wrap, wrapWord: opts.wrapWord,
 	}
-	p := &t.previewer
+	p := &pane.output
 	if key != p.scrollKey {
 		// Only inspect newly appended lines. If they're all blank, the
 		// previous end still applies, even across a window resize.
@@ -5213,21 +5155,21 @@ func (t *Terminal) previewScroll() previewScroll {
 				break
 			}
 		}
-		p.scroll = t.measurePreviewScroll(p.contentEnd)
+		p.scroll = pane.measurePreviewScroll(p.contentEnd)
 		p.scrollKey = key
 	}
 	return p.scroll
 }
 
-func (t *Terminal) measurePreviewScroll(contentEnd int) previewScroll {
-	lines := t.previewer.lines
-	headerLines, headerRows := t.previewHeaderSize(lines)
+func (pane *previewPane) measurePreviewScroll(contentEnd int) previewScroll {
+	lines := pane.output.lines
+	headerLines, headerRows := pane.previewHeaderSize(lines)
 
 	// Ignore blank lines and cursor controls after a final image. Find the
 	// end before counting rows, since even the image alone can be taller
 	// than the space below a fixed header.
 	if contentEnd > headerLines && contentEnd < len(lines) && strings.Contains(lines[contentEnd-1], "\x1b") {
-		if _, image := t.previewLineHeight(lines[contentEnd-1]); image {
+		if _, image := pane.previewLineHeight(lines[contentEnd-1]); image {
 			lines = lines[:contentEnd]
 		}
 	}
@@ -5236,21 +5178,21 @@ func (t *Terminal) measurePreviewScroll(contentEnd int) previewScroll {
 		headerLines: headerLines,
 		headerRows:  headerRows,
 		bodyLines:   len(lines) - headerLines,
-		bodyRows:    t.pwindow.Height() - headerRows,
+		bodyRows:    pane.window.Height() - headerRows,
 		bottom:      headerLines,
 	}
 	if s.bodyRows <= 0 || s.bodyLines == 0 {
 		return s
 	}
 
-	s.bottom = len(lines) - t.previewPageLines(s, len(lines)-1, -1, s.bodyRows, false)
+	s.bottom = len(lines) - pane.previewPageLines(s, len(lines)-1, -1, s.bodyRows, false)
 	return s
 }
 
 // Count whole input lines in the available rows, starting at either end
 // of the page. Even a line taller than the window must allow progress.
-func (t *Terminal) previewPageLines(s previewScroll, start, direction, rows int, cycle bool) int {
-	body := t.previewer.lines[s.headerLines : s.headerLines+s.bodyLines]
+func (pane *previewPane) previewPageLines(s previewScroll, start, direction, rows int, cycle bool) int {
+	body := pane.output.lines[s.headerLines : s.headerLines+s.bodyLines]
 	i := start - s.headerLines
 	count := 0
 	for count < len(body) {
@@ -5260,7 +5202,7 @@ func (t *Terminal) previewPageLines(s previewScroll, start, direction, rows int,
 			}
 			i = (i + len(body)) % len(body)
 		}
-		height, _ := t.previewLineHeight(body[i])
+		height, _ := pane.previewLineHeight(body[i])
 		if height > rows {
 			break
 		}
@@ -5293,42 +5235,42 @@ func (s previewScroll) scrollbar(offset int) (int, int) {
 
 // Count rows before drawing so a scroll action can immediately follow a
 // layout change. The second result indicates an image without trailing text.
-func (t *Terminal) previewLineHeight(line string) (int, bool) {
-	if !t.activePreviewOpts.wrap && !strings.Contains(line, "\x1b") {
+func (pane *previewPane) previewLineHeight(line string) (int, bool) {
+	if !pane.activeOpts.wrap && !strings.Contains(line, "\x1b") {
 		return 1, false
 	}
 
-	maxWidth := t.pwindow.Width()
-	p := t.parsePreviewLine(line, maxWidth, t.pwindow.Height())
+	maxWidth := pane.window.Width()
+	p := pane.term.parsePreviewLine(line, maxWidth, pane.window.Height())
 	if !p.hasText() {
 		return p.imageRows, p.imageRows > 0
 	}
-	if !t.activePreviewOpts.wrap || maxWidth <= 0 {
+	if !pane.activeOpts.wrap || maxWidth <= 0 {
 		return p.imageRows + 1, false
 	}
 
 	// A wide character can leave an unused column at a line break.
 	// Expand tabs before character wrapping, as renderPreviewText does.
 	total, prefixWidth := p.imageRows, p.indent
-	for _, sub := range t.previewTextLines(p, maxWidth) {
+	for _, sub := range pane.previewTextLines(p, maxWidth) {
 		text, _, _ := extractColor(sub, nil, nil)
 		if strings.Contains(text, "\t") {
-			text, _ = t.processTabsStr(text, prefixWidth)
+			text, _ = pane.term.processTabsStr(text, prefixWidth)
 		}
-		total += tui.WrappedLineCount(text, prefixWidth, maxWidth, t.tabstop, t.previewWrapSignWidth)
-		prefixWidth = t.previewWrapSignWidth
+		total += tui.WrappedLineCount(text, prefixWidth, maxWidth, pane.term.tabstop, pane.wrapSignWidth)
+		prefixWidth = pane.wrapSignWidth
 	}
 	return total, false
 }
 
-func (t *Terminal) previewTextLines(p previewLine, maxWidth int) []string {
-	if t.activePreviewOpts.wrapWord {
-		return t.wordWrapAnsiLine(p.text, maxWidth, p.indent)
+func (pane *previewPane) previewTextLines(p previewLine, maxWidth int) []string {
+	if pane.activeOpts.wrapWord {
+		return pane.wordWrapAnsiLine(p.text, maxWidth, p.indent)
 	}
 	return []string{p.text}
 }
 
-func (t *Terminal) wordWrapAnsiLine(line string, maxWidth, indent int) []string {
+func (pane *previewPane) wordWrapAnsiLine(line string, maxWidth, indent int) []string {
 	if maxWidth <= 0 {
 		return []string{line}
 	}
@@ -5363,7 +5305,7 @@ func (t *Terminal) wordWrapAnsiLine(line string, maxWidth, indent int) []string 
 			str := gr.Str()
 
 			if str == "\t" {
-				w = t.tabstop - (width % t.tabstop)
+				w = pane.term.tabstop - (width % pane.term.tabstop)
 			}
 
 			if str == " " || str == "\t" {
@@ -5382,7 +5324,7 @@ func (t *Terminal) wordWrapAnsiLine(line string, maxWidth, indent int) []string 
 				lastSpaceStart = -1
 				lastSpaceEnd = -1
 				widthBeforeLastSpace = 0
-				max = maxWidth - t.previewWrapSignWidth
+				max = maxWidth - pane.wrapSignWidth
 			}
 		}
 		pos = printableEnd
@@ -5397,10 +5339,10 @@ func (t *Terminal) wordWrapAnsiLine(line string, maxWidth, indent int) []string 
 	return result
 }
 
-func (t *Terminal) renderPreviewText(height int, lines []string, lineNo int, unchanged bool) {
-	maxWidth := t.pwindow.Width()
+func (pane *previewPane) renderPreviewText(height int, lines []string, lineNo int, unchanged bool) {
+	maxWidth := pane.window.Width()
 	var ansi *ansiState
-	spinnerRedraw := t.pwindow.Y() == 0
+	spinnerRedraw := pane.window.Y() == 0
 	wiped := false
 	image := false
 	wireframe := false
@@ -5411,63 +5353,63 @@ Loop:
 			ansi.lbg = -1
 		}
 
-		if lineNo >= height || t.pwindow.Y() == height-1 && t.pwindow.X() > 0 {
-			t.previewed.filled = true
+		if lineNo >= height || pane.window.Y() == height-1 && pane.window.X() > 0 {
+			pane.rendered.filled = true
 			break
 		} else if lineNo >= 0 {
-			p := t.parsePreviewLine(line, maxWidth, height)
-			x := t.pwindow.X()
-			y := t.pwindow.Y()
+			p := pane.term.parsePreviewLine(line, maxWidth, height)
+			x := pane.window.X()
+			y := pane.window.Y()
 			if spinnerRedraw && lineNo > 0 {
 				spinnerRedraw = false
-				t.renderPreviewSpinner()
-				t.pwindow.Move(y, x)
+				pane.renderPreviewSpinner()
+				pane.window.Move(y, x)
 			}
 			if len(p.sequences) > 0 {
 				if p.image {
-					t.previewed.wipe = true
+					pane.rendered.wipe = true
 				}
 
 				// Render wireframe when the image cannot be displayed entirely
 				if y+p.imageRows > height {
 					top := true
 					for ; y < height; y++ {
-						t.pwindow.MoveAndClear(y, 0)
-						t.pwindow.CFill(tui.ColPreview.Fg(), tui.ColPreview.Bg(), -1, tui.AttrRegular, t.makeImageBorder(maxWidth, top))
+						pane.window.MoveAndClear(y, 0)
+						pane.window.CFill(pane.color.Fg(), pane.color.Bg(), -1, tui.AttrRegular, pane.term.makeImageBorder(maxWidth, top))
 						top = false
 					}
 					wireframe = true
-					t.previewed.filled = true
+					pane.rendered.filled = true
 					break Loop
 				}
 
 				// Clear previous wireframe or any other text
-				if (t.previewed.wireframe || p.image && !t.previewed.image) && !wiped {
+				if (pane.rendered.wireframe || p.image && !pane.rendered.image) && !wiped {
 					wiped = true
 					for i := y + 1; i < height; i++ {
-						t.pwindow.MoveAndClear(i, 0)
+						pane.window.MoveAndClear(i, 0)
 					}
 				}
 				image = image || p.image
-				t.pwindow.MoveAndClear(y, x)
+				pane.window.MoveAndClear(y, x)
 				for idx, seq := range p.sequences {
 					if idx > 0 || p.indent > 0 {
-						t.pwindow.Move(y, x+p.indent)
+						pane.window.Move(y, x+p.indent)
 					}
-					t.tui.PassThrough(wrapPassThrough(seq, inTmux))
+					pane.term.tui.PassThrough(wrapPassThrough(seq, inTmux))
 				}
 				if p.imageRows > 0 {
 					if y+p.imageRows == height {
-						t.pwindow.Move(height-1, maxWidth-1)
-						t.previewed.filled = true
+						pane.window.Move(height-1, maxWidth-1)
+						pane.rendered.filled = true
 						break Loop
 					}
-					t.pwindow.MoveAndClear(y+p.imageRows, 0)
+					pane.window.MoveAndClear(y+p.imageRows, 0)
 				}
 				if !p.hasText() {
 					// A standalone Kitty command leaves the cursor on the same row.
 					if p.imageRows == 0 && p.indent > 0 {
-						t.pwindow.Move(y, 0)
+						pane.window.Move(y, 0)
 					}
 					// Keep color changes for subsequent lines.
 					if p.text != "" {
@@ -5476,25 +5418,25 @@ Loop:
 					continue
 				}
 				if p.imageRows > 0 && p.indent > 0 {
-					t.pwindow.Move(y+p.imageRows, x+p.indent)
+					pane.window.Move(y+p.imageRows, x+p.indent)
 				}
 			}
 
 			var fillRet tui.FillReturn
-			wrap := t.activePreviewOpts.wrap
+			wrap := pane.activeOpts.wrap
 			printWrapSign := func() {
-				if t.pwindow.CFill(tui.ColPreview.Fg(), tui.ColPreview.Bg(), -1, tui.Dim, t.previewWrapSign) == tui.FillNextLine {
-					t.pwindow.Move(t.pwindow.Y()-1, t.pwindow.Width())
+				if pane.window.CFill(pane.color.Fg(), pane.color.Bg(), -1, tui.Dim, pane.wrapSign) == tui.FillNextLine {
+					pane.window.Move(pane.window.Y()-1, pane.window.Width())
 				}
 				fillRet = tui.FillContinue
 			}
-			for subIdx, subLine := range t.previewTextLines(p, maxWidth) {
+			for subIdx, subLine := range pane.previewTextLines(p, maxWidth) {
 				// Render wrap sign for continuation sub-lines
 				if subIdx > 0 {
 					if fillRet == tui.FillContinue {
-						fillRet = t.pwindow.Fill("\n")
+						fillRet = pane.window.Fill("\n")
 						if fillRet == tui.FillSuspend {
-							t.previewed.filled = true
+							pane.rendered.filled = true
 							break Loop
 						}
 					}
@@ -5503,7 +5445,7 @@ Loop:
 
 				// Expand tabs from the start of the logical line, even if
 				// an ANSI escape happens to fall at a wrap boundary.
-				prefixWidth := t.pwindow.X()
+				prefixWidth := pane.window.X()
 				var url *url
 				_, _, ansi = extractColor(subLine, ansi, func(str string, ansi *ansiState) bool {
 					if len(str) > 0 && fillRet == tui.FillNextLine {
@@ -5512,44 +5454,44 @@ Loop:
 					trimmed := []rune(str)
 					isTrimmed := false
 					if !wrap {
-						trimmed, isTrimmed = t.trimRightFrom(trimmed, prefixWidth, maxWidth-prefixWidth)
+						trimmed, isTrimmed = pane.term.trimRightFrom(trimmed, prefixWidth, maxWidth-prefixWidth)
 					}
 					if url == nil && ansi != nil && ansi.url != nil {
 						url = ansi.url
-						t.pwindow.LinkBegin(url.uri, url.params)
+						pane.window.LinkBegin(url.uri, url.params)
 					}
 					if url != nil && (ansi == nil || ansi.url == nil) {
 						url = nil
-						t.pwindow.LinkEnd()
+						pane.window.LinkEnd()
 					}
 					if ansi != nil {
 						lbg = ansi.lbg
 					} else {
 						lbg = -1
 					}
-					str, width := t.processTabs(trimmed, prefixWidth)
+					str, width := pane.term.processTabs(trimmed, prefixWidth)
 					if width > prefixWidth {
 						prefixWidth = width
 						colored := ansi != nil && ansi.colored()
-						if t.theme.Colored && colored {
-							fillRet = t.pwindow.CFill(ansi.fg, ansi.bg, ansi.ul, ansi.attr, str)
+						if pane.term.theme.Colored && colored {
+							fillRet = pane.window.CFill(ansi.fg, ansi.bg, ansi.ul, ansi.attr, str)
 						} else {
 							attr := tui.AttrRegular
 							if colored {
 								attr = ansi.attr
 							}
-							fillRet = t.pwindow.CFill(tui.ColPreview.Fg(), tui.ColPreview.Bg(), -1, attr, str)
+							fillRet = pane.window.CFill(pane.color.Fg(), pane.color.Bg(), -1, attr, str)
 						}
 					}
 					return !isTrimmed &&
 						(fillRet == tui.FillContinue || wrap && fillRet == tui.FillNextLine)
 				})
 				if url != nil {
-					t.pwindow.LinkEnd()
+					pane.window.LinkEnd()
 				}
 
 				if fillRet == tui.FillSuspend {
-					t.previewed.filled = true
+					pane.rendered.filled = true
 					break Loop
 				}
 			}
@@ -5557,89 +5499,78 @@ Loop:
 			if fillRet == tui.FillNextLine {
 				continue
 			} else if fillRet == tui.FillSuspend {
-				t.previewed.filled = true
+				pane.rendered.filled = true
 				break
 			}
 			if unchanged && lineNo == 0 {
 				break
 			}
-			if t.theme.Colored && lbg >= 0 {
-				fillRet = t.pwindow.CFill(-1, lbg, -1, tui.AttrRegular,
-					strings.Repeat(" ", t.pwindow.Width()-t.pwindow.X())+"\n")
+			if pane.term.theme.Colored && lbg >= 0 {
+				fillRet = pane.window.CFill(-1, lbg, -1, tui.AttrRegular,
+					strings.Repeat(" ", pane.window.Width()-pane.window.X())+"\n")
 			} else {
-				fillRet = t.pwindow.Fill("\n")
+				fillRet = pane.window.Fill("\n")
 			}
 			if fillRet == tui.FillSuspend {
-				t.previewed.filled = true
+				pane.rendered.filled = true
 				break
 			}
 		}
 		lineNo++
 	}
-	t.previewed.image = image
-	t.previewed.wireframe = wireframe
+	pane.rendered.image = image
+	pane.rendered.wireframe = wireframe
 }
 
-func (t *Terminal) renderPreviewScrollbar(yoff int, barLength int, barStart int) {
-	height := t.pwindow.Height()
-	w := t.pborder.Width()
-	xw := [2]int{t.pwindow.Left(), t.pwindow.Width()}
-	redraw := false
-	if len(t.previewed.bar) != height || t.previewed.xw != xw || t.previewed.version != t.previewer.version {
-		redraw = true
-		t.previewed.bar = make([]bool, height)
-		t.previewed.xw = xw
+func (pane *previewPane) renderPreviewScrollbar(yoff int, barLength int, barStart int) {
+	height := pane.window.Height()
+	redraw := len(pane.rendered.bar) != height || pane.rendered.version != pane.output.version
+	if redraw {
+		pane.rendered.bar = make([]bool, height)
 	}
-	xshift := -1 - t.borderWidth
-	if !t.activePreviewOpts.Border(t.layout).HasRight() {
-		xshift = -1
-	}
-	yshift := 1
-	if !t.activePreviewOpts.Border(t.layout).HasTop() {
-		yshift = 0
-	}
+	x := pane.window.Left() + pane.window.Width() - pane.border.Left()
+	yshift := pane.window.Top() - pane.border.Top()
 	// A taller header can cover part of the previous scrollbar.
 	for i := 0; i < height; i++ {
-		x := w + xshift
 		y := i + yshift
 
 		// Avoid unnecessary redraws
 		bar := i >= yoff+barStart && i < yoff+barStart+barLength
-		if !redraw && bar == t.previewed.bar[i] && !t.tui.NeedScrollbarRedraw() {
+		if !redraw && bar == pane.rendered.bar[i] && !pane.term.tui.NeedScrollbarRedraw() {
 			continue
 		}
 
-		t.previewed.bar[i] = bar
-		t.pborder.Move(y, x)
+		pane.rendered.bar[i] = bar
+		pane.border.Move(y, x)
 		if bar {
-			t.pborder.CPrint(tui.ColPreviewScrollbar, t.previewScrollbar)
+			pane.border.CPrint(*pane.scrollbarColor, pane.scrollbar)
 		} else {
-			t.pborder.CPrint(tui.ColPreviewScrollbar, " ")
+			pane.border.CPrint(*pane.scrollbarColor, " ")
 		}
 	}
 }
 
-func (t *Terminal) printPreview() {
-	if !t.hasPreviewWindow() || t.pwindow.Height() == 0 {
+func (pane *previewPane) printPreview() {
+	if !pane.hasPreviewWindow() || pane.window.Height() == 0 {
 		return
 	}
-	t.renderPreviewArea(false)
-	t.renderPreviewSpinner()
-	t.previewed.numLines = len(t.previewer.lines)
-	t.previewed.version = t.previewer.version
+	pane.renderPreviewArea(false)
+	pane.renderPreviewSpinner()
+	pane.rendered.numLines = len(pane.output.lines)
+	pane.rendered.version = pane.output.version
 }
 
-func (t *Terminal) printPreviewDelayed() {
-	if !t.hasPreviewWindow() {
+func (pane *previewPane) printPreviewDelayed() {
+	if !pane.hasPreviewWindow() {
 		return
 	}
 
-	t.renderPreviewArea(true)
+	pane.renderPreviewArea(true)
 
-	message := t.trimMessage("Loading ..", t.pwindow.Width())
-	pos := t.pwindow.Width() - len(message)
-	t.pwindow.Move(0, pos)
-	t.pwindow.CPrint(tui.ColInfo.WithAttr(tui.Reverse), message)
+	message := pane.term.trimMessage("Loading ..", pane.window.Width())
+	pos := pane.window.Width() - len(message)
+	pane.window.Move(0, pos)
+	pane.window.CPrint(tui.ColInfo.WithAttr(tui.Reverse), message)
 }
 
 func (t *Terminal) processTabsStr(input string, prefixWidth int) (string, int) {
@@ -5667,13 +5598,13 @@ func (t *Terminal) processTabs(runes []rune, prefixWidth int) (string, int) {
 }
 
 func (t *Terminal) printAll(screenCleared bool) {
-	t.resizeWindows(t.previewMode, screenCleared)
+	t.resizeWindows(nil, screenCleared)
 	t.printList()
 	t.printPrompt()
 	t.printInfo()
 	t.printHeader()
 	t.printFooter()
-	t.printPreview()
+	t.printPreviews()
 }
 
 func (t *Terminal) flush() {
@@ -5683,11 +5614,10 @@ func (t *Terminal) flush() {
 		if t.border != nil {
 			windows = append(windows, t.border)
 		}
-		if t.pborder != nil {
-			windows = append(windows, t.pborder)
-		}
-		if t.pwindow != nil {
-			windows = append(windows, t.pwindow)
+		for _, pane := range t.previews {
+			if pane.border != nil {
+				windows = append(windows, pane.border, pane.window)
+			}
 		}
 		if t.wborder != nil {
 			windows = append(windows, t.wborder)
@@ -5834,7 +5764,7 @@ type replacePlaceholderParams struct {
 	forcePlus  bool
 	query      string
 	allItems   [3][]*Item // current, select, and all matched items
-	lastAction actionType
+	lastAction action
 	prompt     string
 	executor   *util.Executor
 }
@@ -5860,11 +5790,11 @@ func (t *Terminal) replacePlaceholder(template string, forcePlus bool, input str
 
 // The offset is pending until we have a window and the requested line
 // or the end of the output. A fraction also needs the fixed header height.
-func (t *Terminal) evaluateScrollOffset(result previewResult) (int, bool) {
-	if t.activePreviewOpts.scroll == "" {
+func (pane *previewPane) evaluateScrollOffset(result previewResult) (int, bool) {
+	if pane.activeOpts.scroll == "" {
 		return 0, false
 	}
-	if !t.hasPreviewWindow() {
+	if !pane.hasPreviewWindow() {
 		return 0, true
 	}
 
@@ -5874,7 +5804,7 @@ func (t *Terminal) evaluateScrollOffset(result previewResult) (int, bool) {
 	if item == nil || item == &minItem {
 		current = nil
 	}
-	replaced, tempFiles := t.replacePlaceholder(t.activePreviewOpts.scroll, false, "", [3][]*Item{current, nil, nil})
+	replaced, tempFiles := pane.term.replacePlaceholder(pane.activeOpts.scroll, false, "", [3][]*Item{current, nil, nil})
 	removeFiles(tempFiles)
 	offsetExpr := offsetTrimCharsRegex.ReplaceAllString(replaced, "")
 
@@ -5895,11 +5825,11 @@ func (t *Terminal) evaluateScrollOffset(result previewResult) (int, bool) {
 		if component[0] == '/' {
 			denom := atoi(component[1:])
 			if denom != 0 {
-				height := t.pwindow.Height()
-				_, headerRows := t.previewHeaderSize(result.lines)
+				height := pane.window.Height()
+				_, headerRows := pane.previewHeaderSize(result.lines)
 				base -= (height - headerRows) / denom
 				// The header is fixed only once a body line arrives.
-				pendingHeader = len(result.lines) <= t.activePreviewOpts.headerLines
+				pendingHeader = len(result.lines) <= pane.activeOpts.headerLines
 			}
 			break
 		}
@@ -6038,7 +5968,7 @@ func (t *Terminal) closeTui() {
 	if t.zoomed && !t.cleanExit {
 		// Leave the final screen in the original area
 		t.zoomed = false
-		t.fullRedraw()
+		t.redrawScreen()
 		t.flush()
 	}
 	if t.paneZoomer != nil {
@@ -6047,11 +5977,30 @@ func (t *Terminal) closeTui() {
 	t.tui.Close()
 }
 
-func (t *Terminal) fullRedraw() {
+func (t *Terminal) redrawScreen() {
 	t.tui.Zoom(t.zoomed)
 	t.tui.Clear()
 	t.tui.Refresh()
 	t.printAll(true)
+}
+
+func (t *Terminal) fullRedraw() {
+	// The terminal can also change size while an external command runs.
+	// Start newly visible previews on the first redraw after resuming.
+	var wasActive [2]bool
+	for i, pane := range t.previews {
+		wasActive[i] = pane.active
+	}
+	t.redrawScreen()
+	for i, pane := range t.previews {
+		if !wasActive[i] && pane.active {
+			if t.listHeld() {
+				pane.listVersion = -1
+			} else {
+				pane.refreshPreview()
+			}
+		}
+	}
 }
 
 func (t *Terminal) captureLine(template string) string {
@@ -6245,30 +6194,13 @@ func (t *Terminal) executeCommand(template string, forcePlus bool, background bo
 	return line
 }
 
-func (t *Terminal) hasPreviewer() bool {
-	return t.previewBox != nil
-}
-
 func (t *Terminal) needPreviewWindow() bool {
 	// A zero-sized alternative can give way to the primary layout on resize.
-	return t.hasPreviewer() && len(t.previewOpts.command) > 0 && t.previewOpts.Visible()
-}
-
-// A default or one-off preview can run at size zero without a window.
-func (t *Terminal) previewActive() bool {
-	if !t.hasPreviewer() || len(t.previewOpts.command) == 0 && t.previewMode != previewForce {
-		return false
-	}
-	opts := t.activePreviewOpts
-	return t.hasPreviewWindow() || opts.size.size == 0 && !opts.hidden
-}
-
-func (t *Terminal) hasPreviewWindow() bool {
-	return t.pwindow != nil
+	return t.primary.hasPreviewer() && len(t.primary.opts.command) > 0 && t.primary.opts.Visible()
 }
 
 func (t *Terminal) hasPreviewWindowOnRight() bool {
-	return t.hasPreviewWindow() && t.activePreviewOpts.position == posRight
+	return t.primary.hasPreviewWindow() && t.primary.activeOpts.position == posRight
 }
 
 func (t *Terminal) currentItem() *Item {
@@ -6388,34 +6320,6 @@ func (t *Terminal) toggleItem(item *Item) bool {
 	return true
 }
 
-func (t *Terminal) killPreview() {
-	select {
-	case t.killChan <- true:
-		<-t.killedChan
-	default:
-	}
-}
-
-func (t *Terminal) cancelPreview() {
-	select {
-	case t.killChan <- false:
-	default:
-	}
-}
-
-func (t *Terminal) pwindowSize() tui.TermSize {
-	if t.pwindow == nil {
-		return tui.TermSize{}
-	}
-	size := tui.TermSize{Lines: t.pwindow.Height(), Columns: t.pwindow.Width()}
-
-	if t.termSize.PxWidth > 0 {
-		size.PxWidth = size.Columns * t.termSize.PxWidth / t.termSize.Columns
-		size.PxHeight = size.Lines * t.termSize.PxHeight / t.termSize.Lines
-	}
-	return size
-}
-
 func (t *Terminal) currentIndex() int32 {
 	if currentItem := t.currentItem(); currentItem != nil {
 		return currentItem.Index()
@@ -6503,7 +6407,9 @@ func (t *Terminal) unblockWait() {
 func (t *Terminal) cancelWait() {
 	t.unblockWait()
 	t.wait.pending = nil
-	t.wait.refresh = false
+	for _, pane := range t.previews {
+		pane.refreshOnWait = false
+	}
 }
 
 // While waiting, keep showing streamed input (initial load or 'reload')
@@ -6769,7 +6675,7 @@ func (t *Terminal) Loop() error {
 			return err
 		}
 		t.termSize = t.tui.Size()
-		t.resizeWindows(previewAuto, false)
+		t.resizeWindows(nil, false)
 		t.window.Erase()
 		t.mutex.Unlock()
 
@@ -6799,241 +6705,14 @@ func (t *Terminal) Loop() error {
 		}()
 	}
 
-	if t.hasPreviewer() {
-		go func() {
-			var version int64
-			stop := false
-			t.previewBox.WaitFor(reqPreviewReady)
-			for {
-				requested := false
-				var items [3][]*Item
-				var commandTemplate string
-				var env []string
-				var query string
-				var lastAction actionType
-				var prompt string
-				t.previewBox.Wait(func(events *util.Events) {
-					for req, value := range *events {
-						switch req {
-						case reqQuit:
-							stop = true
-							return
-						case reqPreviewEnqueue:
-							request := value.(previewRequest)
-							commandTemplate = request.template
-							items = request.list
-							env = request.env
-							query = request.query
-							lastAction = request.lastAction
-							prompt = request.prompt
-							requested = true
-						}
-					}
-					events.Clear()
-				})
-				if stop {
-					break
-				}
-				if !requested {
-					continue
-				}
-				version++
-				// We don't display preview window if no match
-				if items[0] != nil {
-					// Not t.replacePlaceholder, which reads fields the main loop writes
-					command, tempFiles := replacePlaceholder(replacePlaceholderParams{
-						template:   commandTemplate,
-						stripAnsi:  t.ansi,
-						delimiter:  t.delimiter,
-						printsep:   t.printsep,
-						query:      query,
-						allItems:   items,
-						lastAction: lastAction,
-						prompt:     prompt,
-						executor:   t.executor,
-					})
-					cmd := t.executor.ExecCommand(command, true)
-					cmd.Env = env
-
-					out, _ := cmd.StdoutPipe()
-					cmd.Stderr = cmd.Stdout
-					reader := bufio.NewReader(out)
-					eofChan := make(chan bool)
-					finishChan := make(chan bool, 1)
-					err := cmd.Start()
-					if err == nil {
-						reapChan := make(chan bool)
-						lineChan := make(chan eachLine)
-						// Goroutine 1 reads process output
-						go func() {
-							for {
-								line, err := reader.ReadString('\n')
-								lineChan <- eachLine{line, err}
-								if err != nil {
-									break
-								}
-							}
-							eofChan <- true
-						}()
-
-						// Goroutine 2 periodically requests rendering
-						rendered := util.NewAtomicBool(false)
-						commandVersion := version
-						go func() {
-							lines := []string{}
-							spinner := makeSpinner(t.unicode)
-							spinnerIndex := -1 // Delay initial rendering by an extra tick
-							ticker := time.NewTicker(previewChunkDelay)
-							display := func(spin string) {
-								t.reqBox.Set(reqPreviewDisplay, previewResult{
-									version: version, lines: lines, item: items[0][0],
-									cleared: version != commandVersion, spinner: spin,
-								})
-								rendered.Set(true)
-							}
-						Loop:
-							for {
-								select {
-								case <-ticker.C:
-									if len(lines) > 0 {
-										if spinnerIndex >= 0 {
-											display(spinner[spinnerIndex%len(spinner)])
-										}
-										spinnerIndex++
-									}
-								case eachLine := <-lineChan:
-									line := eachLine.line
-									err := eachLine.err
-									if len(line) > 0 {
-										clearIndex := strings.Index(line, clearCode)
-										if clearIndex >= 0 {
-											lines = []string{}
-											line = line[clearIndex+len(clearCode):]
-											// A clear starts a fresh frame at the top.
-											version++
-										}
-										if split := t.splitOnIND(line); split != nil {
-											lines = append(lines, split...)
-										} else {
-											lines = append(lines, line)
-										}
-									}
-									if err != nil {
-										display("")
-										break Loop
-									}
-								}
-							}
-							ticker.Stop()
-							reapChan <- true
-						}()
-
-						// Goroutine 3 is responsible for cancelling running preview command
-						go func(version int64) {
-							timer := time.NewTimer(previewDelayed)
-						Loop:
-							for {
-								select {
-								case <-ctx.Done():
-									break Loop
-								case <-timer.C:
-									t.reqBox.Set(reqPreviewDelayed, version)
-								case immediately := <-t.killChan:
-									if immediately {
-										util.KillCommand(cmd)
-										t.killedChan <- true
-									} else {
-										// We can immediately kill a long-running preview program
-										// once we started rendering its partial output
-										delay := previewCancelWait
-										if rendered.Get() {
-											delay = 0
-										}
-										timer := time.NewTimer(delay)
-										select {
-										case <-timer.C:
-											util.KillCommand(cmd)
-										case <-finishChan:
-										}
-										timer.Stop()
-									}
-									break Loop
-								case <-finishChan:
-									break Loop
-								}
-							}
-							timer.Stop()
-							reapChan <- true
-						}(commandVersion)
-
-						<-eofChan          // Goroutine 1 finished
-						cmd.Wait()         // NOTE: We should not call Wait before EOF
-						finishChan <- true // Tell Goroutine 3 to stop
-						<-reapChan         // Goroutine 2 and 3 finished
-						<-reapChan
-						removeFiles(tempFiles)
-					} else {
-						// Failed to start the command. Report the error immediately.
-						t.reqBox.Set(reqPreviewDisplay, previewResult{version: version, lines: []string{err.Error()}})
-					}
-				} else {
-					t.reqBox.Set(reqPreviewDisplay, previewResult{version: version})
-				}
-			}
-		}()
-	}
-
-	// An explicit preview can satisfy a pending automatic refresh for the
-	// same item, list and query. Both loops access these under t.mutex.
-	previewIndex := minItem.Index()
-	var previewListVersion int64 = -1
-	var previewQuery, previewResultQuery string
-	var previewMerger *Merger
-	previewResultsReady := func() bool {
-		paused, query := t.searchInput()
-		return paused || string(query) == t.resultQuery
-	}
-	enqueuePreview := func(command string, oneOff bool) {
-		// A streamed result or one-off preview can satisfy the request
-		// before the actions following wait resume.
-		t.wait.refresh = false
-		previewMerger = nil
-		if len(command) == 0 || !t.previewActive() {
-			return
-		}
-		previewIndex = t.currentIndex()
-		previewListVersion = t.version
-		previewQuery = string(t.input)
-		previewResultQuery = t.resultQuery
-		_, list := t.buildPlusList(command, false)
-		if !oneOff {
-			// The default command replaces the one-off preview. It must
-			// respect hidden layouts on subsequent resizes.
-			t.previewMode = previewAuto
-			if list[2] != nil {
-				previewMerger = t.merger
-			}
-		}
-		t.cancelPreview()
-		t.previewBox.Set(reqPreviewEnqueue, previewRequest{command, list, t.environForPreview(), previewQuery, t.lastAction, t.promptString})
-	}
-	refreshPreview := func() bool {
-		// A change binding or a layout redraw can run before the search
-		// catches up. Let reqList refresh the preview with matching results.
-		if t.previewActive() && !previewResultsReady() {
-			previewListVersion = -1
-			return false
-		}
-		enqueuePreview(t.previewOpts.command, false)
-		return true
-	}
-
 	go func() { // Render loop
 		running := true
 		code := ExitError
 		exit := func(getCode func() int) {
-			if t.hasPreviewer() {
-				t.previewBox.Set(reqQuit, nil)
+			for _, pane := range t.previews {
+				if pane.hasPreviewer() {
+					pane.requests.Set(reqQuit, nil)
+				}
 			}
 			if t.listener != nil {
 				t.listener.Close()
@@ -7122,13 +6801,13 @@ func (t *Terminal) Loop() error {
 								info = true
 							}
 						}
-						if previewIndex != currentIndex || previewListVersion != t.version ||
-							previewMerger != nil && !previewMerger.sameItems(t.merger) {
-							refreshPreview()
-						} else if previewMerger != nil {
-							// EOF can produce a new merger with the same matches.
-							// Remember it so the next redraw skips the comparison.
-							previewMerger = t.merger
+						for _, pane := range t.previews {
+							if pane.index != currentIndex || pane.listVersion != t.version || pane.merger != nil && !pane.merger.sameItems(t.merger) {
+								pane.refreshPreview()
+							} else if pane.merger != nil {
+								// EOF can produce a new merger with the same matches.
+								pane.merger = t.merger
+							}
 						}
 					case reqJump:
 						if t.merger.Length() == 0 {
@@ -7140,9 +6819,13 @@ func (t *Terminal) Loop() error {
 					case reqFooter:
 						footer = true
 					case reqActivate:
-						t.suppress = false
-						if t.hasPreviewer() {
-							t.previewBox.Set(reqPreviewReady, nil)
+						if t.suppress {
+							t.suppress = false
+							for _, pane := range t.previews {
+								if pane.hasPreviewer() {
+									go pane.run(ctx)
+								}
+							}
 						}
 					case reqRedrawInputLabel:
 						t.printLabel(t.inputBorder, t.inputLabel, t.inputLabelOpts, t.inputLabelLen, t.inputBorderShape, true)
@@ -7172,7 +6855,7 @@ func (t *Terminal) Loop() error {
 					case reqRedrawBorderLabel:
 						t.printLabel(t.border, t.borderLabel, t.borderLabelOpts, t.borderLabelLen, t.borderShape, true)
 					case reqRedrawPreviewLabel:
-						t.printLabel(t.pborder, t.previewLabel, t.previewLabelOpts, t.previewLabelLen, t.activePreviewOpts.Border(t.layout), true)
+						t.printPreviewLabels(true)
 					case reqReinit, reqResize, reqFullRedraw:
 						if req == reqReinit {
 							t.tui.Resume(t.fullscreen, true)
@@ -7180,18 +6863,7 @@ func (t *Terminal) Loop() error {
 						if req == reqResize {
 							t.termSize = t.tui.Size()
 						}
-						wasActive := t.previewActive()
 						t.fullRedraw()
-						// A zero-sized preview runs in the background. Start it
-						// when leaving a hidden layout, even without a window.
-						if !wasActive && t.previewActive() {
-							if t.listHeld() {
-								// Refresh on the next reqList even if focus hasn't changed.
-								previewListVersion = -1
-							} else {
-								refreshPreview()
-							}
-						}
 						if req == reqResize && t.hasResizeActions {
 							t.eventChan <- tui.Resize.AsEvent()
 						}
@@ -7203,49 +6875,18 @@ func (t *Terminal) Loop() error {
 							return ExitNoMatch
 						})
 						return
-					case reqPreviewDisplay:
-						result := value.(previewResult)
-						if t.previewer.version != result.version {
-							// The layout may have changed while the command was running.
-							// A clear starts at the top, even without a window.
-							offset, pending := 0, false
-							if result.item != nil && !result.cleared && !t.activePreviewOpts.follow {
-								offset, pending = t.evaluateScrollOffset(result)
-								// Show a provisional position while the header fills.
-								if pending && t.hasPreviewWindow() && len(result.lines) <= offset {
-									break
-								}
-							}
-							t.previewer.offsetPending = pending
-							t.previewer.following.Force(t.activePreviewOpts.follow)
-							t.previewer.offset = offset
-						} else if t.previewer.offsetPending && t.hasPreviewWindow() {
-							// Keep displaying new lines at the current position until
-							// the requested line is available.
-							if offset, pending := t.evaluateScrollOffset(result); !pending {
-								t.previewer.offset = offset
-								t.previewer.offsetPending = false
-							}
-						}
-						t.previewer.previewResult = result
-						if t.hasPreviewWindow() && t.previewer.following.Enabled() {
-							offset := t.previewScroll().bottom
-							if !t.activePreviewOpts.wrap {
-								// Appending output should not scroll the preview backwards.
-								offset = max(t.previewer.offset, offset)
-							}
-							t.previewer.offset = offset
-						} else {
-							t.previewer.offset = util.Constrain(t.previewer.offset, 0, len(result.lines)-1)
-						}
-						t.printPreview()
 					case reqPreviewRefresh:
-						t.printPreview()
-					case reqPreviewDelayed:
-						// Keep the previous output's version until the new lines
-						// arrive, even if a resize redraws it in the meantime.
-						if version := value.(int64); t.previewer.version < version {
-							t.printPreviewDelayed()
+						t.printPreviews()
+					case reqPreviewDisplay, reqPreview2Display, reqPreviewDelayed, reqPreview2Delayed:
+						event := value.(previewEvent)
+						pane := event.pane
+						if event.generation != pane.generation {
+							break
+						}
+						if req == pane.displayEvent {
+							pane.display(event.result)
+						} else if pane.output.version < event.result.version {
+							pane.printPreviewDelayed()
 						}
 					case reqPrintQuery:
 						exit(func() int {
@@ -7284,7 +6925,9 @@ func (t *Terminal) Loop() error {
 		}
 
 		t.running.Set(false)
-		t.killPreview()
+		for _, pane := range t.previews {
+			pane.killPreview()
+		}
 		cancel()
 		t.eventBox.Set(EvtQuit, quitSignal{code, nil})
 	}()
@@ -7306,12 +6949,8 @@ func (t *Terminal) Loop() error {
 		}
 	}()
 	t.startTimers(ctx)
-	previewDraggingPos := -1
+	var drag previewDrag
 	barDragging := false
-	pbarDragging := false
-	var pborderDragPos windowPosition
-	var pborderDragArea [2]int
-	pborderDragSize := -1
 	wasDown := false
 	pmx, pmy := -1, -1
 	needBarrier := true
@@ -7329,20 +6968,14 @@ func (t *Terminal) Loop() error {
 	// loop-end reload/event dispatch reads.
 	events := []util.EventType{}
 	changed := false
-	// Coalesce default refreshes until the end of the binding, but start
-	// the preview before a synchronous command that may depend on it.
-	const (
-		noRefresh = iota
-		refreshPending
-		refreshStarted
-	)
-	refresh := noRefresh
 	flushPreview := func() {
-		if refresh == refreshPending {
-			// The search is dispatched only after the binding returns.
-			// A synchronous command may be waiting for this preview.
-			enqueuePreview(t.previewOpts.command, false)
-			refresh = refreshStarted
+		for _, pane := range t.previews {
+			if pane.refresh == refreshPending {
+				// The search is dispatched only after the binding returns.
+				// A synchronous command may be waiting for this preview.
+				pane.enqueue(pane.opts.command, false)
+				pane.refresh = refreshStarted
+			}
 		}
 	}
 	// Disabling search can cancel a request to resume it, but must not
@@ -7408,7 +7041,9 @@ func (t *Terminal) Loop() error {
 	for loopIndex := int64(0); looping; loopIndex++ {
 		events = []util.EventType{}
 		changed = false
-		refresh = noRefresh
+		for _, pane := range t.previews {
+			pane.refresh = noRefresh
+		}
 		resumeSearch = false
 		newNth = nil
 		newWithNth = nil
@@ -7513,26 +7148,33 @@ func (t *Terminal) Loop() error {
 			t.lastKey = event.KeyName()
 			t.lastActivity = time.Now()
 		}
-		updatePreviewWindow := func(mode previewMode) {
-			t.resizeWindows(mode, false)
-			req(reqPrompt, reqList, reqInfo, reqHeader, reqFooter)
+		updatePreviewWindow := func(changing *previewPane) {
+			second := t.secondaryPreview()
+			wasActive := second != nil && second.active
+			t.resizeWindows(changing, false)
+			if second != nil && second.active && !wasActive {
+				second.refresh = refreshPending
+			}
+			req(reqPrompt, reqList, reqInfo, reqHeader, reqFooter, reqPreviewRefresh)
 		}
-		togglePreview := func() {
-			opts := t.activePreviewOpts
-			opts.wasSeparator = opts.position == posNext && !opts.hidden && t.separatedByBorder(nil)
+		togglePreview := func(pane *previewPane) {
+			opts := pane.activeOpts
+			if pane == &t.primary {
+				opts.wasSeparator = opts.position == posNext && !opts.hidden && t.separatedByBorder(nil)
+			}
 			opts.Toggle()
-			updatePreviewWindow(previewAuto)
+			pane.forced = false
+			updatePreviewWindow(nil)
 		}
 		// Apply section size changes before the next action reads the window
 		// dimensions. Drawing can wait until the whole binding has run.
 		updateLayout := func() {
-			wasActive := t.previewActive()
-			updatePreviewWindow(t.previewMode)
-			if !wasActive && t.previewActive() {
+			wasActive := t.primary.active
+			updatePreviewWindow(nil)
+			if !wasActive && t.primary.active {
 				// Start the preview on the next unblocked reqList.
-				previewListVersion = -1
+				t.primary.listVersion = -1
 			}
-			req(reqPreviewRefresh)
 		}
 		toggle := func() bool {
 			current := t.currentItem()
@@ -7542,30 +7184,30 @@ func (t *Terminal) Loop() error {
 			}
 			return false
 		}
-		setPreviewOffset := func(scroll previewScroll, newOffset int) {
-			t.previewer.offsetPending = false
+		setPreviewOffset := func(pane *previewPane, scroll previewScroll, newOffset int) {
+			pane.output.offsetPending = false
 			if newOffset == scroll.headerLines {
 				// A manual scroll to the top stays there across header changes.
 				newOffset = 0
 			}
-			if t.previewer.offset != newOffset {
-				t.previewer.offset = newOffset
+			if pane.output.offset != newOffset {
+				pane.output.offset = newOffset
 				req(reqPreviewRefresh)
 			}
 		}
-		scrollPreviewBy := func(amount int) {
-			scroll := t.previewScroll()
+		scrollPreviewBy := func(pane *previewPane, amount int) {
+			scroll := pane.previewScroll()
 			header := scroll.headerLines
-			previous := scroll.constrain(t.previewer.offset)
+			previous := scroll.constrain(pane.output.offset)
 			if !scroll.scrollable(previous) {
 				// A manual scroll takes precedence even if the first chunk fits.
-				t.previewer.offsetPending = false
+				pane.output.offsetPending = false
 				return
 			}
 			offset := previous + amount
 			// Only relative movement cycles. Absolute positions, including
 			// the initial scroll offset, are clamped to the preview body.
-			if t.activePreviewOpts.cycle {
+			if pane.activeOpts.cycle {
 				body := scroll.bodyLines
 				offset = ((offset-header)%body+body)%body + header
 			} else {
@@ -7574,24 +7216,24 @@ func (t *Terminal) Loop() error {
 			// After a resize the last page can start above the paused
 			// position. Only scrolling toward the end resumes follow.
 			if offset != previous {
-				t.previewer.following.Set(offset > previous && offset >= scroll.bottom)
+				pane.output.following.Set(offset > previous && offset >= scroll.bottom)
 			}
-			setPreviewOffset(scroll, offset)
+			setPreviewOffset(pane, scroll, offset)
 		}
-		scrollPreviewPage := func(direction, divisor int) {
-			if !t.hasPreviewWindow() {
+		scrollPreviewPage := func(pane *previewPane, direction, divisor int) {
+			if !pane.hasPreviewWindow() {
 				return
 			}
-			scroll := t.previewScroll()
-			start := scroll.constrain(t.previewer.offset)
+			scroll := pane.previewScroll()
+			start := scroll.constrain(pane.output.offset)
 			if direction < 0 {
 				start--
 			}
 			rows := max(1, scroll.bodyRows/divisor)
 			// When the whole body fits, counting a full cycle would bring
 			// a scrolled preview back to the same offset.
-			cycle := t.activePreviewOpts.cycle && scroll.bottom > scroll.headerLines
-			scrollPreviewBy(direction * t.previewPageLines(scroll, start, direction, rows, cycle))
+			cycle := pane.activeOpts.cycle && scroll.bottom > scroll.headerLines
+			scrollPreviewBy(pane, direction*pane.previewPageLines(scroll, start, direction, rows, cycle))
 		}
 
 		actionsFor := func(eventType tui.EventType) []*action {
@@ -7641,6 +7283,19 @@ func (t *Terminal) Loop() error {
 					if !doAction(action) {
 						return false
 					}
+					if action.t == actPreview {
+						// In preview(...)+preview2(...), opening the second pane
+						// changes the dimensions exported to the first command.
+						if !action.preview2 && i+1 < len(actions) && actions[i+1].t == actPreview && actions[i+1].preview2 {
+							continue
+						}
+						for _, pane := range t.previews {
+							if pane.oneOff != nil {
+								pane.enqueue(pane.oneOff.a, true)
+								pane.oneOff = nil
+							}
+						}
+					}
 					// If this action armed the wait through a nested list
 					// (e.g. via trigger), defer the rest of this list too
 					if !blockedBefore && t.wait.blocked {
@@ -7670,6 +7325,16 @@ func (t *Terminal) Loop() error {
 			return true
 		}
 		doAction = func(a *action) bool {
+			kind := a.t
+			pane := &t.primary
+			if a.preview2 {
+				pane = t.secondaryPreview()
+				if pane == nil {
+					// Keep the original action name for FZF_ACTION and
+					// {fzf:action} even when there is no pane to update.
+					kind = actIgnore
+				}
+			}
 			capture := func(firstLineOnly bool, callback func(string)) {
 				if a.t >= actBgTransform {
 					// bg-transform-*
@@ -7714,7 +7379,7 @@ func (t *Terminal) Loop() error {
 				resumeList()
 			}
 		Action:
-			switch a.t {
+			switch kind {
 			case actIgnore, actStart, actClick:
 			case actAsync:
 				inBgCallback = true
@@ -7784,8 +7449,12 @@ func (t *Terminal) Loop() error {
 					pasteStart = nil
 				}
 			case actTogglePreview, actShowPreview, actHidePreview:
-				hasDefault := len(t.previewOpts.command) > 0
-				active := t.previewActive()
+				hasDefault := len(pane.opts.command) > 0
+				active := pane.active
+				// The secondary preference survives hiding the entire preview area.
+				if a.preview2 && hasDefault {
+					active = !pane.activeOpts.hidden
+				}
 				var act bool
 				switch a.t {
 				case actShowPreview:
@@ -7796,32 +7465,25 @@ func (t *Terminal) Loop() error {
 					act = hasDefault || active
 				}
 				if act {
-					togglePreview()
-					if t.previewActive() {
-						refresh = refreshPending
-					} else {
-						// Discard the preview content so that it won't accidentally appear
-						// when preview window is re-enabled and previewDelay is triggered
-						t.previewer.previewResult = previewResult{version: t.previewer.version}
-
-						// Also kill the preview process if it's still running
-						t.cancelPreview()
+					togglePreview(pane)
+					if pane.active {
+						pane.refresh = refreshPending
 					}
 				}
 			case actTogglePreviewWrap, actTogglePreviewWrapWord:
-				if t.hasPreviewWindow() {
+				if pane.hasPreviewWindow() {
 					if a.t == actTogglePreviewWrapWord {
-						t.activePreviewOpts.wrapWord = !t.activePreviewOpts.wrapWord
-						t.activePreviewOpts.wrap = t.activePreviewOpts.wrapWord
+						pane.activeOpts.wrapWord = !pane.activeOpts.wrapWord
+						pane.activeOpts.wrap = pane.activeOpts.wrapWord
 					} else {
-						t.activePreviewOpts.wrap = !t.activePreviewOpts.wrap
-						if !t.activePreviewOpts.wrap {
-							t.activePreviewOpts.wrapWord = false
+						pane.activeOpts.wrap = !pane.activeOpts.wrap
+						if !pane.activeOpts.wrap {
+							pane.activeOpts.wrapWord = false
 						}
 					}
-					t.updatePreviewScroll(t.activePreviewOpts, false)
+					pane.updatePreviewScroll(pane.activeOpts, false)
 					// Reset preview version so that full redraw occurs
-					t.previewed.version = 0
+					pane.rendered.version = 0
 					req(reqPreviewRefresh)
 				}
 			case actTransformPrompt, actBgTransformPrompt:
@@ -7839,35 +7501,35 @@ func (t *Terminal) Loop() error {
 				t.sort = !t.sort
 				changed = true
 			case actPreviewTop:
-				if t.hasPreviewWindow() {
-					scroll := t.previewScroll()
+				if pane.hasPreviewWindow() {
+					scroll := pane.previewScroll()
 					if scroll.bottom > scroll.headerLines {
-						t.previewer.following.Set(false)
+						pane.output.following.Set(false)
 					}
-					setPreviewOffset(scroll, 0)
+					setPreviewOffset(pane, scroll, 0)
 				}
 			case actPreviewBottom:
-				if t.hasPreviewWindow() {
-					t.previewer.following.Set(true)
-					scroll := t.previewScroll()
-					setPreviewOffset(scroll, scroll.bottom)
+				if pane.hasPreviewWindow() {
+					pane.output.following.Set(true)
+					scroll := pane.previewScroll()
+					setPreviewOffset(pane, scroll, scroll.bottom)
 				}
 			case actPreviewUp:
-				if t.hasPreviewWindow() {
-					scrollPreviewBy(-1)
+				if pane.hasPreviewWindow() {
+					scrollPreviewBy(pane, -1)
 				}
 			case actPreviewDown:
-				if t.hasPreviewWindow() {
-					scrollPreviewBy(1)
+				if pane.hasPreviewWindow() {
+					scrollPreviewBy(pane, 1)
 				}
 			case actPreviewPageUp:
-				scrollPreviewPage(-1, 1)
+				scrollPreviewPage(pane, -1, 1)
 			case actPreviewPageDown:
-				scrollPreviewPage(1, 1)
+				scrollPreviewPage(pane, 1, 1)
 			case actPreviewHalfPageUp:
-				scrollPreviewPage(-1, 2)
+				scrollPreviewPage(pane, -1, 2)
 			case actPreviewHalfPageDown:
-				scrollPreviewPage(1, 2)
+				scrollPreviewPage(pane, 1, 2)
 			case actBeginningOfLine:
 				t.cx = 0
 				t.xoffset = 0
@@ -8043,11 +7705,10 @@ func (t *Terminal) Loop() error {
 				})
 			case actChangePreviewLabel, actTransformPreviewLabel, actBgTransformPreviewLabel:
 				capture(true, func(label string) {
-					t.previewLabelOpts.label = label
-					if t.pborder != nil {
-						t.previewLabel, t.previewLabelLen = t.ansiLabelPrinter(label, &tui.ColPreviewLabel, false)
-						req(reqRedrawPreviewLabel)
-					}
+					pane.labelOpts.label = label
+
+					pane.label, pane.labelLen = t.ansiLabelPrinter(label, pane.labelColor, false)
+					req(reqRedrawPreviewLabel)
 				})
 			case actTransform, actBgTransform:
 				capture(false, func(body string) {
@@ -8067,13 +7728,20 @@ func (t *Terminal) Loop() error {
 				t.prompt, t.promptLen = t.parsePrompt(a.a)
 				req(reqPrompt)
 			case actPreview:
-				if !t.previewActive() {
-					updatePreviewWindow(previewForce)
+				if a.preview2 && !t.primary.hasPreviewWindow() {
+					break
 				}
-				refresh = noRefresh
-				enqueuePreview(a.a, true)
+				if !pane.active {
+					pane.forced = true
+					if a.preview2 {
+						pane.activeOpts.hidden = false
+					}
+					updatePreviewWindow(nil)
+				}
+				pane.refresh = noRefresh
+				pane.oneOff = a
 			case actRefreshPreview:
-				refresh = refreshPending
+				pane.refresh = refreshPending
 			case actReplaceQuery:
 				current := t.currentItem()
 				if current != nil {
@@ -8137,8 +7805,8 @@ func (t *Terminal) Loop() error {
 					req(reqList, reqInfo)
 				}
 			case actClose:
-				if t.hasPreviewWindow() {
-					togglePreview()
+				if t.primary.hasPreviewWindow() {
+					togglePreview(&t.primary)
 				} else {
 					req(reqQuit)
 				}
@@ -8663,10 +8331,8 @@ func (t *Terminal) Loop() error {
 					barDragging = false
 					pmx, pmy = -1, -1
 				}
-				if !me.Down || !t.hasPreviewWindow() {
-					pbarDragging = false
-					pborderDragSize = -1
-					previewDraggingPos = -1
+				if !me.Down || drag.pane != nil && !drag.pane.hasPreviewWindow() {
+					drag = previewDrag{}
 				}
 
 				// Scrolling
@@ -8683,98 +8349,62 @@ func (t *Terminal) Loop() error {
 							}
 						}
 						return doActions(actionsFor(evt))
-					} else if t.hasPreviewWindow() && t.pwindow.Enclose(my, mx) {
-						evt := tui.PreviewScrollUp
-						if me.S < 0 {
-							evt = tui.PreviewScrollDown
+					}
+					for _, target := range t.previews {
+						if target.hasPreviewWindow() && target.window.Enclose(my, mx) {
+							up, down := tui.PreviewScrollUp, tui.PreviewScrollDown
+							if target != &t.primary {
+								up, down = tui.Preview2ScrollUp, tui.Preview2ScrollDown
+							}
+							if me.S < 0 {
+								return doActions(actionsFor(down))
+							}
+							return doActions(actionsFor(up))
 						}
-						return doActions(actionsFor(evt))
 					}
 					break
 				}
-
-				// Preview dragging
-				if t.hasPreviewWindow() && me.Down && (previewDraggingPos >= 0 || click && t.pwindow.Enclose(my, mx)) {
-					if previewDraggingPos > 0 {
-						scrollPreviewBy(previewDraggingPos - my)
-					}
-					previewDraggingPos = my
-					break
+				if click {
+					drag = t.beginPreviewDrag(my, mx)
 				}
-
-				// Preview scrollbar dragging
-				if t.hasPreviewWindow() && len(t.scrollbar) > 0 && me.Down &&
-					(pbarDragging || click && mx == t.pwindow.Left()+t.pwindow.Width() && t.pwindow.EncloseY(my)) {
-					scroll := t.previewScroll()
-					y := my - t.pwindow.Top() - scroll.headerRows
-					if pbarDragging || y >= 0 {
-						pbarDragging = true
-						barLength, _ := scroll.scrollbar(t.previewer.offset)
+				if target := drag.pane; target != nil {
+					switch drag.kind {
+					case dragText:
+						if drag.y != my {
+							scrollPreviewBy(target, drag.y-my)
+							drag.y = my
+						}
+					case dragScrollbar:
+						scroll := target.previewScroll()
+						y := my - target.window.Top() - scroll.headerRows
+						barLength, _ := scroll.scrollbar(target.output.offset)
 						if barLength > 0 && barLength < scroll.bodyRows {
 							travel := scroll.bodyRows - barLength
 							start := util.Constrain(y-barLength/2, 0, travel)
 							span := scroll.bottom - scroll.headerLines
 							offset := (start*span + travel - 1) / travel
-							t.previewer.following.Set(offset == span)
-							setPreviewOffset(scroll, scroll.headerLines+offset)
+							target.output.following.Set(offset == span)
+							setPreviewOffset(target, scroll, scroll.headerLines+offset)
 						}
-						break
-					}
-				}
-
-				// Drag either the preview border or the facing list border.
-				// Input, header and footer rows can separate the two, so measure
-				// movement from the mouse press, regardless of the border used.
-				if t.hasPreviewWindow() && (click || pborderDragSize >= 0) {
-					area := [2]int{t.areaColumns, t.areaLines}
-					pos := t.activePreviewOpts.position
-					if pos == posNext {
-						pos = posDown
-						if t.layout == layoutReverse {
-							pos = posUp
-						}
-					}
-					size, delta := t.pwindow.Height(), my-pmy
-					if pos == posLeft || pos == posRight {
-						size, delta = t.pwindow.Width(), mx-pmx
-					}
-					if pos == posDown || pos == posRight {
-						delta = -delta
-					}
-					if click {
-						var onBorder bool
-						switch pos {
-						case posUp:
-							onBorder = t.pborder.EncloseX(mx) && (my == t.pborder.Top()+t.pborder.Height()-1 ||
-								t.listBorderShape.HasTop() && my == t.wborder.Top())
-						case posDown:
-							onBorder = t.pborder.EncloseX(mx) && (my == t.pborder.Top() ||
-								t.listBorderShape.HasBottom() && my == t.wborder.Top()+t.wborder.Height()-1)
-						case posLeft:
-							onBorder = t.pborder.EncloseY(my) && (mx == t.pborder.Left()+t.pborder.Width()-1 ||
-								t.listBorderShape.HasLeft() && mx == t.wborder.Left())
-						case posRight:
-							onBorder = t.pborder.EncloseY(my) && (mx == t.pborder.Left() ||
-								t.listBorderShape.HasRight() && mx == t.wborder.Left()+t.wborder.Width()-1)
-						}
-						if onBorder {
-							pborderDragSize, pborderDragPos, pborderDragArea = size, pos, area
-						}
-					}
-					if pborderDragSize >= 0 {
-						// The press coordinates and size belong to the old layout,
-						// even if the preview stayed on the same side after a resize.
-						if pos != pborderDragPos || area != pborderDragArea {
-							pborderDragSize = -1
+					case dragBorder:
+						if t.primary.dragPosition() != drag.position || drag.area != [2]int{t.areaColumns, t.areaLines} {
+							drag = previewDrag{}
 							break
 						}
-						if newSize := max(1, pborderDragSize+delta); newSize != size {
-							t.activePreviewOpts.dragSize = newSize
-							updatePreviewWindow(t.previewMode)
-							req(reqPreviewRefresh)
+						delta := my - pmy
+						pos := target.dragPosition()
+						if pos == posLeft || pos == posRight {
+							delta = mx - pmx
 						}
-						break
+						if pos == posRight || pos == posDown {
+							delta = -delta
+						}
+						if size := max(1, drag.size+delta); size != target.dragSize() {
+							target.activeOpts.dragSize = size
+							updatePreviewWindow(nil)
+						}
 					}
+					break
 				}
 
 				// Inside the input window
@@ -9015,74 +8645,77 @@ func (t *Terminal) Loop() error {
 					}
 				})
 			case actChangePreview:
-				if t.previewOpts.command != a.a {
-					t.previewOpts.command = a.a
-					updatePreviewWindow(previewAuto)
-					refresh = refreshPending
+				if pane.opts.command != a.a {
+					pane.opts.command = a.a
+					pane.forced = false
+					updatePreviewWindow(nil)
+					pane.refresh = refreshPending
 				}
 			case actChangePreviewWindow:
-				currentPreviewOpts := t.previewOpts
+				currentPreviewOpts := pane.opts
 				// Save the active layout before replacing the primary options.
-				currentActive := *t.activePreviewOpts
-				wasInputHeight := t.inputHeight(t.activePreviewOpts)
-				wasSeparatorLength := t.separatorLength(t.activePreviewOpts)
+				currentActive := *pane.activeOpts
+				var wasInputHeight, wasSeparatorLength int
+				if !a.preview2 {
+					wasInputHeight = t.inputHeight(pane.activeOpts)
+					wasSeparatorLength = t.separatorLength(pane.activeOpts)
+				}
 
 				// Reset temporary overrides but keep explicit visibility and wrap toggles.
-				if alt := t.initialPreviewOpts.alternative; alt != nil {
+				if alt := pane.initialOpts.alternative; alt != nil {
 					alt.dragSize = 0
 					if alt.restoreHidden {
 						alt.hidden = true
 						alt.restoreHidden = false
 					}
 				}
-				t.previewOpts = t.initialPreviewOpts
-				t.previewOpts.command = currentPreviewOpts.command
+				pane.opts = pane.initialOpts
+				pane.opts.command = currentPreviewOpts.command
 
 				// Carry over toggle-driven state so toggle-preview-wrap survives
 				// a change-preview-window. Tokens below can still override.
-				t.previewOpts.wrap = currentPreviewOpts.wrap
-				t.previewOpts.wrapWord = currentPreviewOpts.wrapWord
+				pane.opts.wrap = currentPreviewOpts.wrap
+				pane.opts.wrapWord = currentPreviewOpts.wrapWord
 
 				// Split window options
 				tokens := strings.Split(a.a, "|")
-				if len(tokens[0]) > 0 && t.initialPreviewOpts.hidden {
-					t.previewOpts.hidden = false
+				if len(tokens[0]) > 0 && pane.initialOpts.hidden {
+					pane.opts.hidden = false
 				}
-				parsePreviewWindow(&t.previewOpts, tokens[0])
+				parsePreviewWindow(&pane.opts, tokens[0], a.preview2)
+				if a.preview2 {
+					pane.opts.position = currentActive.position
+				}
 				if len(tokens) > 1 {
 					a.a = strings.Join(append(tokens[1:], tokens[0]), "|")
 				}
 
 				// Compare the selected layouts. Even when the window can be
 				// reused, subsequent actions must use the newly parsed options.
-				next := &t.previewOpts
+				next := &pane.opts
 				if next.alternative != nil {
-					withPreview := t.needPreviewWindow() || t.previewMode == previewForce
+					withPreview := t.needPreviewWindow() || pane.forced
 					next, _ = t.windowLayout(t.tui.MaxX(), t.tui.MaxY(), withPreview)
 				}
-				if !currentActive.sameGeometry(next) || t.inputHeight(next) != wasInputHeight {
-					updatePreviewWindow(previewKeep)
-					if !t.previewActive() {
-						t.cancelPreview()
-					} else if currentActive.hidden {
-						refresh = refreshPending
-					} else {
-						req(reqPreviewRefresh)
+				if !currentActive.sameGeometry(next) || !a.preview2 && t.inputHeight(next) != wasInputHeight {
+					updatePreviewWindow(pane)
+					if pane.active && currentActive.hidden {
+						pane.refresh = refreshPending
 					}
 				} else {
-					t.activePreviewOpts = next
+					pane.activeOpts = next
 					if !currentActive.sameContentLayout(next) {
-						t.previewed.version = 0
+						pane.rendered.version = 0
 						req(reqPreviewRefresh)
 					}
-					if t.separatorLength(t.activePreviewOpts) != wasSeparatorLength {
+					if !a.preview2 && t.separatorLength(pane.activeOpts) != wasSeparatorLength {
 						req(reqInfo)
 					}
 				}
 
-				previousOffset := t.previewer.offset
-				t.updatePreviewScroll(&currentActive, true)
-				if previousOffset != t.previewer.offset {
+				previousOffset := pane.output.offset
+				pane.updatePreviewScroll(&currentActive, true)
+				if previousOffset != pane.output.offset {
 					req(reqPreviewRefresh)
 				}
 			case actNextSelected, actPrevSelected:
@@ -9104,7 +8737,7 @@ func (t *Terminal) Loop() error {
 			}
 
 			if !processExecution(a.t) {
-				t.lastAction = a.t
+				t.lastAction = *a
 			}
 
 			applyInput()
@@ -9114,9 +8747,11 @@ func (t *Terminal) Loop() error {
 		runPending := func() bool {
 			pending := t.wait.pending
 			t.wait.pending = nil
-			if t.wait.refresh {
-				refresh = refreshPending
-				t.wait.refresh = false
+			for _, pane := range t.previews {
+				if pane.refreshOnWait {
+					pane.refresh = refreshPending
+					pane.refreshOnWait = false
+				}
 			}
 			return len(pending) == 0 || doActions(pending)
 		}
@@ -9225,23 +8860,25 @@ func (t *Terminal) Loop() error {
 		// matches. Only now do we know if the early preview needs replacing.
 		// Check both the input and the results, since an in-flight search
 		// can finish while a synchronous command runs.
-		if refresh == refreshStarted && (previewQuery != string(t.input) ||
-			previewResultQuery != t.resultQuery || !previewResultsReady()) {
-			refresh = refreshPending
-		}
-		if refresh == refreshPending {
-			// After wait, pending actions run before reqList. Keep the
-			// request so a synchronous command can still flush it first.
-			if !refreshPreview() && t.wait.blocked && len(t.wait.pending) > 0 {
-				t.wait.refresh = true
+		for _, pane := range t.previews {
+			if pane.refresh == refreshStarted && (pane.query != string(t.input) ||
+				pane.resultQuery != t.resultQuery || !t.previewResultsReady()) {
+				pane.refresh = refreshPending
 			}
-		} else if queryChanged && t.previewActive() && len(t.previewOpts.command) > 0 && previewQuery != string(t.input) {
-			_, _, _, forceUpdate := hasPreviewFlags(t.previewOpts.command)
-			if forceUpdate {
-				previewListVersion = -1
+			if pane.refresh == refreshPending {
+				// After wait, pending actions run before reqList. Keep the
+				// request so a synchronous command can still flush it first.
+				if !pane.refreshPreview() && t.wait.blocked && len(t.wait.pending) > 0 {
+					pane.refreshOnWait = true
+				}
+			} else if queryChanged && pane.active && len(pane.opts.command) > 0 && pane.query != string(t.input) {
+				_, _, _, forceUpdate := hasPreviewFlags(pane.opts.command)
+				if forceUpdate {
+					pane.listVersion = -1
+				}
 			}
-		}
 
+		}
 		if queryChanged || t.cx != previousCx {
 			req(reqPrompt)
 		}
