@@ -51,6 +51,9 @@ CHANGELOG
     - Fixed the automatic prefix selection not working correctly with `--popup`
     - Fixed a regression where `--nth` had the wrong value (#4992)
     - Fixed the preview visibility of highlighted commands that no longer fit or are no longer truncated, right after ALT-T is pressed
+- Security fixes
+    - `fzf-tmux` now quotes temporary paths when `TMPDIR` contains spaces or shell metacharacters
+    - Reported by @manus-pi
 
 0.76.0
 ------

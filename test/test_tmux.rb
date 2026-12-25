@@ -28,6 +28,19 @@ class TestTmux < TestInteractive
     assert_equal '99', fzf_output
   end
 
+  def test_fzf_tmux_tmpdir
+    tmux.focus
+    Dir.mktmpdir do |dir|
+      tmpdir = File.join(dir, "fzf's temp $files")
+      Dir.mkdir(tmpdir)
+      tmux.send_keys "seq 5 | PATH=#{BASE}/bin:$PATH TMPDIR=#{tmpdir.shellescape} fzf-tmux -d -- --margin 0; echo code:$?", :Enter
+      tmux.until { |lines| assert_equal 5, lines.match_count }
+      tmux.send_keys :Enter
+      tmux.until { |lines| assert_equal %w[1 code:0], lines.last(2) }
+      assert_empty Dir.children(tmpdir)
+    end
+  end
+
   def test_ctrl_z_binding_from_defaults
     tmux.focus
     File.write(tempname, "--bind=ctrl-z:accept\n")

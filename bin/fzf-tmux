@@ -216,50 +216,49 @@ envs="$envs FZF_DEFAULT_OPTS=$(printf %q "$FZF_DEFAULT_OPTS")"
 envs="$envs FZF_DEFAULT_OPTS_FILE=$(printf %q "$FZF_DEFAULT_OPTS_FILE")"
 [[ -n $RUNEWIDTH_EASTASIAN ]] && envs="$envs RUNEWIDTH_EASTASIAN=$(printf %q "$RUNEWIDTH_EASTASIAN")"
 [[ -n $BAT_THEME ]] && envs="$envs BAT_THEME=$(printf %q "$BAT_THEME")"
-echo "$envs;" > "$argsf"
-
-# Build arguments to fzf
-opts=$(printf "%q " "${args[@]}")
-
-pppid=$$
-echo -n "trap 'kill -SIGUSR1 -$pppid' EXIT SIGINT SIGTERM;" >> $argsf
-close="; trap - EXIT SIGINT SIGTERM $close"
 
 export TMUX=$(cut -d , -f 1,2 <<< "$TMUX")
 
 # tmux runs #(...) in the start directory, and ends a command at a trailing ;
 dir=${PWD//\#/##}
-[[ $dir = *\; ]] && dir="${dir%;}\\;"
+[[ $dir == *\; ]] && dir="${dir%;}\\;"
 
-mkfifo -m o+w $fifo2
-if [[ $opt =~ "-E" ]]; then
-  cat $fifo2 &
-  if [[ -n $term ]] || [[ -t 0 ]]; then
-    cat <<< "\"$fzf\" $opts > $fifo2; out=\$? $close; exit \$out" >> $argsf
-  else
-    mkfifo $fifo1
-    cat <<< "\"$fzf\" $opts < $fifo1 > $fifo2; out=\$? $close; exit \$out" >> $argsf
-    cat <&0 > $fifo1 &
+# Quote paths and arguments for the Bash script run by tmux.
+mkfifo -m o+w "$fifo2"
+{
+  printf '%s;\n' "$envs"
+  printf "trap 'kill -SIGUSR1 -%d' EXIT SIGINT SIGTERM\n" "$$"
+  printf '%q ' "$fzf" "${args[@]}"
+  if [[ -z $term && ! -t 0 ]]; then
+    mkfifo "$fifo1"
+    printf '< %q ' "$fifo1"
+    cat <&0 > "$fifo1" &
   fi
+  printf '> %q\n' "$fifo2"
+  if [[ $opt =~ "-E" ]]; then
+    printf 'out=$?; trap - EXIT SIGINT SIGTERM; exit "$out"\n'
+  else
+    mkfifo -m o+w "$fifo3"
+    printf 'echo $? > %q; trap - EXIT SIGINT SIGTERM%s\n' "$fifo3" "$close"
+  fi
+} > "$argsf"
 
-  tmux popup -d "$dir" $opt "bash $argsf" > /dev/null 2>&1
+# Pass the script path as a separate argument so the shell doesn't parse it.
+if [[ $opt =~ "-E" ]]; then
+  cat "$fifo2" &
+  tmux popup -d "$dir" $opt bash "$argsf" > /dev/null 2>&1
   exit $?
 fi
 
-mkfifo -m o+w $fifo3
-if [[ -n $term ]] || [[ -t 0 ]]; then
-  cat <<< "\"$fzf\" $opts > $fifo2; echo \$? > $fifo3 $close" >> $argsf
-else
-  mkfifo $fifo1
-  cat <<< "\"$fzf\" $opts < $fifo1 > $fifo2; echo \$? > $fifo3 $close" >> $argsf
-  cat <&0 > $fifo1 &
-fi
+cmd=(bash -c 'exec -a fzf bash "$0"' "$argsf")
+# Before tmux 2.0, split-window only accepted a single shell command.
+[[ $tmux_version == 1.* ]] && cmd=("$(printf '%q ' "${cmd[@]}")")
 tmux \
-  split-window -c "$dir" $opt "bash -c 'exec -a fzf bash $argsf'" $swap \
+  split-window -c "$dir" $opt "${cmd[@]}" $swap \
   $tmux_off_opts \
   > /dev/null 2>&1 || {
   "$fzf" "${args[@]}"
   exit $?
 }
-cat $fifo2
-exit "$(cat $fifo3)"
+cat "$fifo2"
+exit "$(cat "$fifo3")"
