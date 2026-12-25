@@ -333,6 +333,18 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[20], ' 20 ' }
   end
 
+  def test_preview2_label_large_output
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo FIRST' --preview2 'echo SECOND-{}' " \
+                   "--bind 'x:transform-preview2-label(echo SYNC; seq 100000 && echo done >> #{tempname})," \
+                   "y:bg-transform-preview2-label(echo ASYNC; seq 100000 && echo done >> #{tempname})'", :Enter
+    tmux.until { |lines| assert lines.any_include?('SECOND-1') }
+    tmux.send_keys :x
+    tmux.until { |lines| assert lines.any_include?('SYNC') }
+    tmux.send_keys :y
+    tmux.until { |lines| assert lines.any_include?('ASYNC') }
+    assert_equal %w[done done], File.readlines(tempname, chomp: true)
+  end
+
   def test_preview2_queued_label_files
     # Three can run immediately. Queue one more with a different item.
     action = "bg-transform-preview2-label(sleep 0.2; cat {f} >> #{tempname}; echo ITEM-{})"

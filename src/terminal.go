@@ -6021,6 +6021,38 @@ func (t *Terminal) captureLines(template string) string {
 	return t.executeCommand(template, false, true, true, false, "")
 }
 
+func startCapture(cmd *exec.Cmd) (*os.File, error) {
+	// Own the pipe so we can keep draining it while waiting for the command.
+	out, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdout = writer
+	err = cmd.Start()
+	writer.Close()
+	if err != nil {
+		out.Close()
+		return nil, err
+	}
+	return out, nil
+}
+
+func finishCapture(cmd *exec.Cmd, out *os.File, firstLineOnly bool) string {
+	defer out.Close()
+	defer cmd.Wait()
+	if firstLineOnly {
+		line, err := bufio.NewReader(out).ReadString('\n')
+		if err == nil {
+			// A full pipe would block the command. Don't wait for EOF here:
+			// a background child may inherit stdout and outlive the command.
+			go io.Copy(io.Discard, out)
+		}
+		return strings.TrimRight(line, "\r\n")
+	}
+	bytes, _ := io.ReadAll(out)
+	return string(bytes)
+}
+
 func (t *Terminal) captureAsync(a action, firstLineOnly bool, callback func(string)) {
 	_, list := t.buildPlusList(a.a, false)
 	// Snapshot the action now, but only create files for jobs that actually
@@ -6040,10 +6072,7 @@ func (t *Terminal) captureAsync(a action, firstLineOnly bool, callback func(stri
 		command, tempFiles := replacePlaceholder(params)
 		cmd := t.executor.ExecCommand(command, true)
 		cmd.Env = env
-		out, err := cmd.StdoutPipe()
-		if err == nil {
-			err = cmd.Start()
-		}
+		out, err := startCapture(cmd)
 		if err != nil {
 			removeFiles(tempFiles)
 			t.bgStart.RUnlock()
@@ -6053,14 +6082,7 @@ func (t *Terminal) captureAsync(a action, firstLineOnly bool, callback func(stri
 		t.runningCmds.Add(&running)
 		t.bgStart.RUnlock()
 
-		if firstLineOnly {
-			output, _ = bufio.NewReader(out).ReadString('\n')
-			output = strings.TrimRight(output, "\r\n")
-		} else {
-			bytes, _ := io.ReadAll(out)
-			output = string(bytes)
-		}
-		cmd.Wait()
+		output = finishCapture(cmd, out, firstLineOnly)
 		removeFiles(tempFiles)
 		t.runningCmds.Remove(&running)
 		return done
@@ -6188,17 +6210,9 @@ func (t *Terminal) executeCommand(template string, forcePlus bool, background bo
 			}
 		}()
 		if capture {
-			out, _ := cmd.StdoutPipe()
-			reader := bufio.NewReader(out)
-			cmd.Start()
-			if firstLineOnly {
-				line, _ = reader.ReadString('\n')
-				line = strings.TrimRight(line, "\r\n")
-			} else {
-				bytes, _ := io.ReadAll(reader)
-				line = string(bytes)
+			if out, err := startCapture(cmd); err == nil {
+				line = finishCapture(cmd, out, firstLineOnly)
 			}
-			cmd.Wait()
 		} else {
 			cmd.Run()
 		}
