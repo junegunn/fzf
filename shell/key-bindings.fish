@@ -201,7 +201,7 @@ function fzf_key_bindings
         case '*'; set -f fields 3
       end
 
-      set -l command_length (string split -f $fields -m 2 -- \t "$FZF_CURRENT_ITEM" | string replace -ra '\n|\r' _ | string length --visible)
+      set -l command_length (string replace -ra -- '\n|\r' _ "$FZF_CURRENT_ITEM" | string split -f $fields -m 2 -- \t | string length --visible)
       if set -lq command_length[2]
         set -f required_columns (math "ceil(($command_length[1] + 1) / $fzf_tabstop) x $fzf_tabstop + 3 + $command_length[2]")
       else
