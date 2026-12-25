@@ -333,6 +333,37 @@ class TestPreview < TestInteractive
     tmux.until { |lines| assert_includes lines[20], ' 20 ' }
   end
 
+  def test_preview2_queued_label_files
+    # Three can run immediately. Queue one more with a different item.
+    action = "bg-transform-preview2-label(sleep 0.2; cat {f} >> #{tempname}; echo ITEM-{})"
+    tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo FIRST' --preview2 'echo SECOND-{}' " \
+                   "--bind 'x:#{Array.new(4, action).join('+up+')}'", :Enter
+    tmux.until { |lines| assert lines.any_include?('SECOND-1') }
+    tmux.send_keys :x
+    wait do
+      assert_path_exists tempname
+      assert_equal %w[1 2 3 4], File.readlines(tempname, chomp: true).sort
+    end
+  end
+
+  def test_preview2_queued_label_cancel
+    Dir.mktmpdir do |dir|
+      action = "bg-transform-preview2-label(cat {f} >> #{tempname}; sleep 10)"
+      tmux.send_keys "seq 5 | TMPDIR=#{dir.shellescape} #{FZF} --sync --preview 'echo FIRST' --preview2 'echo SECOND-{}' " \
+                     "--bind 'x:#{Array.new(4, action).join('+up+')},c:bg-cancel+bg-transform-preview2-label(echo AFTER)'", :Enter
+      tmux.until { |lines| assert lines.any_include?('SECOND-1') }
+      tmux.send_keys :x
+      wait do
+        assert_path_exists tempname
+        assert_equal %w[1 2 3], File.readlines(tempname, chomp: true).sort
+      end
+      tmux.send_keys :c
+      tmux.until { |lines| assert lines.any_include?('AFTER') }
+      wait { assert_empty Dir.glob(File.join(dir, 'fzf-temp-*')) }
+      assert_equal %w[1 2 3], File.readlines(tempname, chomp: true).sort
+    end
+  end
+
   def test_preview2_wrap_and_follow
     assert tmux.resize(width: 80, height: 24)
     text = ('x' * 36) + 'END'

@@ -423,7 +423,8 @@ type Terminal struct {
 	startChan         chan int // Initial item count for adaptive height, or -1
 	serverInputChan   chan []*action
 	callbackChan      chan versionedCallback
-	bgQueue           map[action][]func(bool)
+	bgQueue           map[action][]func() versionedCallback
+	bgStart           sync.RWMutex
 	bgSemaphore       chan struct{}
 	bgSemaphores      map[action]chan struct{}
 	keyChan           chan tui.Event
@@ -1153,7 +1154,7 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		startChan:         make(chan int, 1),
 		serverInputChan:   make(chan []*action, 100),
 		callbackChan:      make(chan versionedCallback, maxBgProcesses),
-		bgQueue:           make(map[action][]func(bool)),
+		bgQueue:           make(map[action][]func() versionedCallback),
 		bgSemaphore:       make(chan struct{}, maxBgProcesses),
 		bgSemaphores:      make(map[action]chan struct{}),
 		keyChan:           make(chan tui.Event),
@@ -5774,7 +5775,11 @@ func (t *Terminal) replacePlaceholderInInitialCommand(template string) (string, 
 }
 
 func (t *Terminal) replacePlaceholder(template string, forcePlus bool, input string, list [3][]*Item) (string, []string) {
-	return replacePlaceholder(replacePlaceholderParams{
+	return replacePlaceholder(t.placeholderParams(template, forcePlus, input, list))
+}
+
+func (t *Terminal) placeholderParams(template string, forcePlus bool, input string, list [3][]*Item) replacePlaceholderParams {
+	return replacePlaceholderParams{
 		template:   template,
 		stripAnsi:  t.ansi,
 		delimiter:  t.delimiter,
@@ -5785,7 +5790,7 @@ func (t *Terminal) replacePlaceholder(template string, forcePlus bool, input str
 		lastAction: t.lastAction,
 		prompt:     t.promptString,
 		executor:   t.executor,
-	})
+	}
 }
 
 // The offset is pending until we have a window and the requested line
@@ -5965,6 +5970,7 @@ func replacePlaceholder(params replacePlaceholderParams) (string, []string) {
 }
 
 func (t *Terminal) closeTui() {
+	t.cancelBackground(true)
 	// Also stop previews before become replaces the current process.
 	for _, pane := range t.previews {
 		pane.stop()
@@ -6017,39 +6023,62 @@ func (t *Terminal) captureLines(template string) string {
 
 func (t *Terminal) captureAsync(a action, firstLineOnly bool, callback func(string)) {
 	_, list := t.buildPlusList(a.a, false)
-	command, tempFiles := t.replacePlaceholder(a.a, false, string(t.input), list)
+	// Snapshot the action now, but only create files for jobs that actually
+	// start. A queued action may be superseded or canceled before then.
+	params := t.placeholderParams(a.a, false, string(t.input), list)
+	env := t.environ()
 	version := t.bgVersion
-	cmd := t.executor.ExecCommand(command, true)
-	cmd.Env = t.environ()
-	item := func(proceed bool) {
-		if proceed {
-			out, _ := cmd.StdoutPipe()
-			reader := bufio.NewReader(out)
-			var output string
-			if err := cmd.Start(); err == nil {
-				runningCmd := runningCmd{cmd, tempFiles}
-				t.runningCmds.Add(&runningCmd)
-				if firstLineOnly {
-					output, _ = reader.ReadString('\n')
-					output = strings.TrimRight(output, "\r\n")
-				} else {
-					bytes, _ := io.ReadAll(reader)
-					output = string(bytes)
-				}
-				cmd.Wait()
-				t.runningCmds.Remove(&runningCmd)
-			}
-			t.callbackChan <- versionedCallback{version, func() { callback(output) }}
+	item := func() versionedCallback {
+		var output string
+		done := versionedCallback{version, func() { callback(output) }}
+		// Cancellation must see either a queued job or a registered process.
+		t.bgStart.RLock()
+		if version != t.bgVersion {
+			t.bgStart.RUnlock()
+			return done
 		}
-		removeFiles(tempFiles)
+		command, tempFiles := replacePlaceholder(params)
+		cmd := t.executor.ExecCommand(command, true)
+		cmd.Env = env
+		out, err := cmd.StdoutPipe()
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err != nil {
+			removeFiles(tempFiles)
+			t.bgStart.RUnlock()
+			return done
+		}
+		running := runningCmd{cmd, tempFiles}
+		t.runningCmds.Add(&running)
+		t.bgStart.RUnlock()
 
+		if firstLineOnly {
+			output, _ = bufio.NewReader(out).ReadString('\n')
+			output = strings.TrimRight(output, "\r\n")
+		} else {
+			bytes, _ := io.ReadAll(out)
+			output = string(bytes)
+		}
+		cmd.Wait()
+		removeFiles(tempFiles)
+		t.runningCmds.Remove(&running)
+		return done
 	}
-	queue, prs := t.bgQueue[a]
-	if !prs {
-		queue = []func(bool){}
-	}
-	queue = append(queue, item)
-	t.bgQueue[a] = queue
+	t.bgQueue[a] = append(t.bgQueue[a], item)
+}
+
+func (t *Terminal) cancelBackground(exiting bool) {
+	t.bgStart.Lock()
+	defer t.bgStart.Unlock()
+	t.bgVersion++
+	clear(t.bgQueue)
+	t.runningCmds.ForEach(func(cmd *runningCmd) {
+		util.KillCommand(cmd.cmd)
+		if exiting {
+			removeFiles(cmd.tempFiles)
+		}
+	})
 }
 
 func (t *Terminal) dispatchAsync() {
@@ -6071,9 +6100,6 @@ Loop:
 			case semaphore <- struct{}{}:
 			default:
 				// Failed to acquire local semaphore, putting only the last one back to the queue
-				for _, item := range queue[:len(queue)-1] {
-					item(false)
-				}
 				t.bgQueue[a] = queue[len(queue)-1:]
 				continue Loop
 			}
@@ -6082,11 +6108,12 @@ Loop:
 				// Acquire global semaphore
 				t.bgSemaphore <- struct{}{}
 
-				todo(true)
-				// Release local semaphore
+				result := todo()
+				// Release both slots before the callback can dispatch the
+				// next queued action.
 				<-semaphore
-				// Release global semaphore
 				<-t.bgSemaphore
+				t.callbackChan <- result
 			}()
 		}
 	}
@@ -6721,10 +6748,6 @@ func (t *Terminal) Loop() error {
 			if code <= ExitNoMatch && t.history != nil {
 				t.history.append(string(t.input))
 			}
-			t.runningCmds.ForEach(func(cmd *runningCmd) {
-				util.KillCommand(cmd.cmd)
-				removeFiles(cmd.tempFiles)
-			})
 			running = false
 			t.mutex.Unlock()
 		}
@@ -7715,10 +7738,7 @@ func (t *Terminal) Loop() error {
 					}
 				})
 			case actBgCancel:
-				t.bgVersion++
-				t.runningCmds.ForEach(func(cmd *runningCmd) {
-					util.KillCommand(cmd.cmd)
-				})
+				t.cancelBackground(false)
 			case actChangePrompt:
 				t.promptString = a.a
 				t.prompt, t.promptLen = t.parsePrompt(a.a)
