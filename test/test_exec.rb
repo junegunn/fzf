@@ -384,6 +384,15 @@ class TestExec < TestInteractive
     tmux.until { |lines| assert_includes lines, '/dev/tty' }
   end
 
+  def test_become_overrides_inherited_label
+    # Use printenv directly so a shell can't resolve duplicate environment entries for us.
+    tmux.send_keys "seq 5 | FZF_FOOTER_LABEL=stale #{FZF} --with-shell printenv " \
+                   "--bind 'enter:change-footer-label(Current)+become(FZF_FOOTER_LABEL)'", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    tmux.send_keys :Enter
+    tmux.until { |lines| assert_equal 'Current', lines.last }
+  end
+
   def test_disabled_preview_update
     tmux.send_keys "echo bar | #{FZF} --disabled --bind 'change:reload:echo foo' --preview 'echo [{q}-{}]'", :Enter
     tmux.until { |lines| assert_equal 1, lines.match_count }

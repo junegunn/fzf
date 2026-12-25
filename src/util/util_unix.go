@@ -74,8 +74,11 @@ func (x *Executor) Become(stdin *os.File, environ []string, command string) {
 		os.Exit(127)
 	}
 	args := append([]string{shellPath}, append(x.args, command)...)
+	// Keep the last value for each key, just as cmd.Start does. Otherwise
+	// some shells prefer inherited FZF_* values over the current ones.
+	cmd := exec.Cmd{Env: environ}
 	SetStdin(stdin)
-	syscall.Exec(shellPath, args, environ)
+	syscall.Exec(shellPath, args, cmd.Environ())
 }
 
 // KillCommand kills the process for the given command
