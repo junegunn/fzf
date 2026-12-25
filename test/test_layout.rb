@@ -282,7 +282,8 @@ class TestLayout < TestInteractive
   end
 
   def test_height_range_empty_input_preserves_previous_line
-    tmux.send_keys %(printf 'KEEP THIS LINE\\n'; : | FZF_DEFAULT_OPTS_FILE= #{FZF} --style=minimal --height='~50%' --info=inline-right), :Enter
+    # Keep capture-pane -J from joining the marker to a command that fills the last column.
+    tmux.send_keys %(printf '\\nKEEP THIS LINE\\n'; : | FZF_DEFAULT_OPTS_FILE= #{FZF} --style=minimal --height='~50%' --info=inline-right), :Enter
     tmux.until do |lines|
       assert_match(%r{0/0}, lines.last)
       assert_equal 'KEEP THIS LINE', lines[-2]
@@ -1840,6 +1841,7 @@ class TestLayout < TestInteractive
               # List
               item1 = lines.index { it.include?('1230') }
               item2 = lines.index { it.include?('1231') }
+              assert(item1 && item2)
               assert_equal(item1, layout == 'default' ? item2 + 1 : item2 - 1)
 
               # Preview
@@ -1848,18 +1850,21 @@ class TestLayout < TestInteractive
               # Header
               header1 = lines.index { it.include?('101') }
               header2 = lines.index { it.include?('102') }
+              assert(header1 && header2)
               assert_equal(header2, header1 + 1)
               assert((layout == 'reverse') == header_first ? input > header1 : input < header1)
 
               # Footer
               footer1 = lines.index { it.include?('201') }
               footer2 = lines.index { it.include?('202') }
+              assert(footer1 && footer2)
               assert_equal(footer2, footer1 + 1)
               assert(layout == 'reverse' ? footer1 > item2 : footer1 < item2)
 
               # Header lines
               hline1 = lines.index { it.include?('1001') }
               hline2 = lines.index { it.include?('1002') }
+              assert(hline1 && hline2)
               assert_equal(hline1, layout == 'default' ? hline2 + 1 : hline2 - 1)
               assert(layout == 'reverse' ? hline1 > header1 : hline1 < header1)
             end
