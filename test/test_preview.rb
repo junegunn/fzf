@@ -978,6 +978,26 @@ class TestPreview < TestInteractive
     assert_includes lines[-2], ' 100 '
   end
 
+  def test_preview_script_image_dimensions
+    assert tmux.resize(width: 80, height: 24)
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, 'file'), "#!/bin/sh\necho image/png\n")
+      File.write(File.join(dir, 'chafa'), "#!/bin/sh\necho \"$2\"\n")
+      FileUtils.chmod(0o755, Dir.children(dir).map { |name| File.join(dir, name) })
+      tmux.send_keys "export PATH=#{dir.shellescape}:$PATH; unset KITTY_WINDOW_ID GHOSTTY_RESOURCES_DIR", :Enter
+      [
+        %w[16 8 40 40x7],
+        %w[16+0 8 40 40x8],
+        %w[16 4+4 40 80x24],
+        %w[16 08 40 40x7],
+        %w[16 8 20+20 80x24]
+      ].each do |top, lines, columns, expected|
+        tmux.send_keys "FZF_PREVIEW_TOP=#{top} FZF_PREVIEW_LINES=#{lines} FZF_PREVIEW_COLUMNS=#{columns} #{BASE}/bin/fzf-preview.sh image.png", :Enter
+        tmux.until { |output| assert_equal expected, output.last }
+      end
+    end
+  end
+
   def test_preview_file
     tmux.send_keys %[(echo foo bar; echo bar foo) | #{FZF} --multi --preview 'cat {+f} {+f2} {+nf} {+fn}' --print0], :Enter
     tmux.until { |lines| assert_includes lines[1], ' foo barbar00 ' }

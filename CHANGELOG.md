@@ -53,6 +53,7 @@ CHANGELOG
     - Fixed the preview visibility of highlighted commands that no longer fit or are no longer truncated, right after ALT-T is pressed
 - Security fixes
     - `fzf-tmux` now quotes temporary paths when `TMPDIR` contains spaces or shell metacharacters
+    - `fzf-preview.sh` now checks that preview dimensions and offsets are numeric before using them in shell arithmetic
     - Reported by @manus-pi
 
 0.76.0

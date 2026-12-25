@@ -27,7 +27,7 @@ if [[ ! -r $file ]]; then
 fi
 
 # Do not let a file name be read as an option
-[[ $file = -* ]] && file=./$file
+[[ $file == -* ]] && file=./$file
 
 type=$(file --brief --dereference --mime -- "$file")
 
@@ -51,13 +51,17 @@ if [[ ! $type =~ image/ ]]; then
   exit
 fi
 
-dim=${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES}
-if [[ $dim == x ]]; then
+if [[ $FZF_PREVIEW_COLUMNS =~ ^[0-9]+$ && $FZF_PREVIEW_LINES =~ ^[0-9]+$ ]]; then
+  lines=$((10#$FZF_PREVIEW_LINES))
+  top=${FZF_PREVIEW_TOP:-0}
+  if [[ -z $KITTY_WINDOW_ID && $top =~ ^[0-9]+$ ]] &&
+    [[ $((10#$top + lines)) == "$(stty size < /dev/tty | awk '{print $1}')" ]]; then
+    # Avoid scrolling when a Sixel image touches the bottom of the screen (#2544)
+    lines=$((lines - 1))
+  fi
+  dim=${FZF_PREVIEW_COLUMNS}x${lines}
+else
   dim=$(stty size < /dev/tty | awk '{print $2 "x" $1}')
-elif ! [[ $KITTY_WINDOW_ID ]] && ((FZF_PREVIEW_TOP + FZF_PREVIEW_LINES == $(stty size < /dev/tty | awk '{print $1}'))); then
-  # Avoid scrolling issue when the Sixel image touches the bottom of the screen
-  # * https://github.com/junegunn/fzf/issues/2544
-  dim=${FZF_PREVIEW_COLUMNS}x$((FZF_PREVIEW_LINES - 1))
 fi
 
 # 1. Use icat (from Kitty) if kitten is installed
