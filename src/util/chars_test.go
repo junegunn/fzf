@@ -9,6 +9,23 @@ import (
 	"unsafe"
 )
 
+func TestSetTextPreservesIndex(t *testing.T) {
+	chars := ToChars([]byte("old"))
+	chars.Index = 42
+	chars.TrimLength()
+
+	// Under -race, catch even a temporary write to the index.
+	index := make(chan int32)
+	go func() { index <- chars.Index }()
+	chars.SetText(ToChars([]byte(" café ")))
+	if got := <-index; got != 42 || chars.Index != 42 {
+		t.Fatalf("index changed during replacement: %d, after: %d", got, chars.Index)
+	}
+	if chars.ToString() != " café " || chars.TrimLength() != 4 || !chars.MayFoldToAscii() {
+		t.Fatalf("stale text or metadata: %v", &chars)
+	}
+}
+
 func TestCountRunes(t *testing.T) {
 	for _, str := range []string{
 		"", "a", "abc", "한글", "🎉🎉", "\tabc한글  ",

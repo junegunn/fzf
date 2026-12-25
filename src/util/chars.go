@@ -33,6 +33,13 @@ type Chars struct {
 	Index int32
 }
 
+// SetText replaces the text without writing Index. Preview and background
+// commands can read the index while change-with-nth updates the display text.
+func (chars *Chars) SetText(text Chars) {
+	chars.slice, chars.flags = text.slice, text.flags
+	chars.trimLengthKnown, chars.trimLength = text.trimLengthKnown, text.trimLength
+}
+
 // Rune ranges that case folding or normalization can turn into ASCII, derived
 // from algo's normalization table and unicode.ToLower, then merged. They are a
 // superset of the exact set, which TestMayFoldToAsciiIsSuperset in the algo

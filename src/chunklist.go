@@ -102,7 +102,15 @@ func (cl *ChunkList) Clear() {
 // ForEachItem iterates all items and applies fn to each one.
 // The done callback runs under the lock to safely update shared state.
 func (cl *ChunkList) ForEachItem(fn func(*Item), done func()) {
+	cl.forEachItem(nil, fn, done)
+}
+
+// Keep setup and teardown under the same lock as Push.
+func (cl *ChunkList) forEachItem(before func(), fn func(*Item), done func()) {
 	cl.mutex.Lock()
+	if before != nil {
+		before()
+	}
 	for _, chunk := range cl.chunks {
 		for i := 0; i < chunk.count; i++ {
 			fn(&chunk.items[i])

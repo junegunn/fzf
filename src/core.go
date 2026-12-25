@@ -119,7 +119,10 @@ func Run(opts *Options) (int, error) {
 	var itemIndex int32
 	// transformItem applies with-nth transformation to an item's raw data.
 	// It handles ANSI token propagation using prevLineAnsiState for cross-line continuity.
-	transformItem := func(item *Item, data []byte, transformer func([]Token, int32) string, index int32) {
+	transformItem := func(data []byte, transformer func([]Token, int32) string, index int32) (util.Chars, *[]ansiOffset) {
+		if transformer == nil {
+			return ansiProcessor(data)
+		}
 		tokens := Tokenize(byteString(data), opts.Delimiter)
 		if opts.Ansi && len(tokens) > 1 {
 			var ansiState *ansiState
@@ -138,18 +141,19 @@ func Run(opts *Options) (int, error) {
 			}
 		}
 		transformed := transformer(tokens, index)
-		item.text, item.colors = ansiProcessor(stringBytes(transformed))
+		text, colors := ansiProcessor(stringBytes(transformed))
 
 		// We should not trim trailing whitespaces with background colors
 		var maxColorOffset int32
-		if item.colors != nil {
-			for _, ansi := range *item.colors {
+		if colors != nil {
+			for _, ansi := range *colors {
 				if ansi.color.bg >= 0 {
 					maxColorOffset = max(maxColorOffset, ansi.offset[1])
 				}
 			}
 		}
-		item.text.TrimTrailingWhitespaces(int(maxColorOffset))
+		text.TrimTrailingWhitespaces(int(maxColorOffset))
+		return text, colors
 	}
 
 	var nthTransformer func([]Token, int32) string
@@ -163,11 +167,7 @@ func Run(opts *Options) (int, error) {
 	} else {
 		nthTransformer = opts.WithNth(opts.Delimiter)
 		chunkList = NewChunkList(cache, func(item *Item, data []byte) bool {
-			if nthTransformer == nil {
-				item.text, item.colors = ansiProcessor(data)
-			} else {
-				transformItem(item, data, nthTransformer, itemIndex)
-			}
+			item.text, item.colors = transformItem(data, nthTransformer, itemIndex)
 			item.text.Index = itemIndex
 			item.origText = &data
 			itemIndex++
@@ -517,18 +517,13 @@ func Run(opts *Options) (int, error) {
 							// chunk pointers, so the matcher and terminal can race with us.
 							matcher.CancelScan()
 							terminal.PauseRendering()
-							// Reset cross-line ANSI state before re-processing all items
-							lineAnsiState = nil
-							prevLineAnsiState = nil
-							chunkList.ForEachItem(func(item *Item) {
-								origBytes := *item.origText
-								savedIndex := item.Index()
-								if newTransformer != nil {
-									transformItem(item, origBytes, newTransformer, savedIndex)
-								} else {
-									item.text, item.colors = ansiProcessor(origBytes)
-								}
-								item.text.Index = savedIndex
+							chunkList.forEachItem(func() {
+								// The reader also updates cross-line ANSI state in Push.
+								lineAnsiState, prevLineAnsiState = nil, nil
+							}, func(item *Item) {
+								text, colors := transformItem(*item.origText, newTransformer, item.Index())
+								item.text.SetText(text)
+								item.colors = colors
 								item.transformed = nil
 							}, func() {
 								nthTransformer = newTransformer

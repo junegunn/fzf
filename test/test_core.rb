@@ -2676,6 +2676,15 @@ class TestCore < TestInteractive
     end
   end
 
+  def test_change_with_nth_during_ansi_input
+    # Exercise the reader and change-with-nth concurrently with a race build.
+    tmux.send_keys "seq 50000 | sed 's/$/ text/' | GORACE=halt_on_error=1 #{FZF} --ansi --with-nth 1 -q text --bind 'start:change-with-nth(2)'", :Enter
+    tmux.until do |lines|
+      assert_equal 50_000, lines.match_count
+      assert_includes lines, '> text'
+    end
+  end
+
   def test_change_with_nth_default
     # Empty value restores the default --with-nth
     tmux.send_keys %(echo -e 'a b c\nd e f' | #{FZF} --with-nth 1 --bind 'space:change-with-nth(2|)'), :Enter
