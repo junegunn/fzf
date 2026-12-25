@@ -1628,9 +1628,9 @@ func (t *Terminal) MaxFitAndPad() (int, int) {
 func (t *Terminal) adaptiveHeight(items, limit int) int {
 	width := t.tui.MaxX()
 	heightFor := func(opts *previewOpts) int {
-		// Fit the original margins to this layout at the current limit.
-		// The startup layout may have needed less padding.
-		layout := t.fitLayout(width, limit, opts, t.inputHeight(opts))
+		// Use the initial item count for both the content and the margins.
+		// Otherwise a redraw after a reload can change the adaptive height.
+		layout := t.fitLayout(width, limit, opts, t.inputHeight(opts), items > 0)
 		height := items + t.extraLines(opts)
 		if opts != nil && opts.size.size > 0 {
 			border := borderLines(opts.Border(t.layout))
@@ -2457,7 +2457,7 @@ type layoutSize struct {
 	minListHeight, minPreviewHeight int
 }
 
-func (t *Terminal) fitLayout(screenWidth, screenHeight int, preview *previewOpts, inputHeight int) layoutSize {
+func (t *Terminal) fitLayout(screenWidth, screenHeight int, preview *previewOpts, inputHeight int, reserveListRow bool) layoutSize {
 	marginInt := [4]int{}  // TRBL
 	paddingInt := [4]int{} // TRBL
 	sizeSpecToInt := func(index int, spec sizeSpec) int {
@@ -2534,7 +2534,7 @@ func (t *Terminal) fitLayout(screenWidth, screenHeight int, preview *previewOpts
 	}
 
 	listHeight := inputHeight + borderLines(t.listBorderShape)
-	if t.needsListRow() {
+	if reserveListRow {
 		listHeight++
 	}
 	// Only shrink the margins and preview for an embedded header if it
@@ -2563,13 +2563,15 @@ func (t *Terminal) fitLayout(screenWidth, screenHeight int, preview *previewOpts
 // fit the original margins and padding to its own minimum dimensions.
 func (t *Terminal) windowLayout(width, height int, withPreview bool) (*previewOpts, layoutSize) {
 	opts := &t.previewOpts
+	reserveListRow := t.needsListRow()
 	if withPreview && opts.size.size > 0 && opts.alternative != nil {
-		// Hiding a 'next' preview can restore the input separator. Test
-		// the threshold with the space available when the preview is shown.
-		layout := t.fitLayout(width, height, opts, t.inputHeight(nil))
+		// Test with the preview shown and one result row reserved. Hiding
+		// a 'next' preview can restore the input separator, and an empty
+		// input can free a row. Neither should switch layouts.
+		layout := t.fitLayout(width, height, opts, t.inputHeight(nil), true)
 		if size, _ := t.computePreviewSize(opts, opts.size, layout); size < opts.threshold {
 			opts = opts.alternative
-		} else if !opts.hidden {
+		} else if !opts.hidden && reserveListRow {
 			return opts, layout
 		}
 	}
@@ -2577,7 +2579,7 @@ func (t *Terminal) windowLayout(width, height int, withPreview bool) (*previewOp
 	if withPreview && !opts.hidden {
 		preview = opts
 	}
-	return opts, t.fitLayout(width, height, preview, t.inputHeight(opts))
+	return opts, t.fitLayout(width, height, preview, t.inputHeight(opts), reserveListRow)
 }
 
 func (t *Terminal) forceRerenderList() {
@@ -7103,7 +7105,7 @@ func (t *Terminal) Loop() error {
 						}
 						// The initial layout can precede EOF. Reloading can also
 						// change whether the input has a row after the headers,
-						// which can change the preview layout and margins.
+						// which can change the preview size and margins.
 						if t.listRowReserved != t.needsListRow() {
 							t.printAll(false)
 						} else {
@@ -9119,7 +9121,7 @@ func (t *Terminal) Loop() error {
 			return len(pending) == 0 || doActions(pending)
 		}
 		// Actions after wait and result events run before reqList. Adding or
-		// removing the first result can change the active preview layout.
+		// removing the first result can change the preview dimensions.
 		if t.pendingReqList && !t.listHeld() && t.listRowReserved != t.needsListRow() {
 			updateLayout()
 		}

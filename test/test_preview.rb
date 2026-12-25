@@ -2124,9 +2124,14 @@ class TestPreview < TestInteractive
     assert tmux.resize(width: 80, height: 24)
     tmux.send_keys "seq 19 | #{FZF} --header-lines 19 --margin 3,0 --preview 'echo PREVIEW' " \
                    "--preview-window 'up,50%,<6(right,50%)' --bind 'space:reload-sync(seq 20)'", :Enter
-    tmux.until { |lines| assert_includes lines[2], '│ PREVIEW' }
+    # The primary layout wins with a result row reserved. Without a result,
+    # the full header fits below a one-row preview.
+    tmux.until do |lines|
+      assert_match(/^│ PREVIEW/, lines[1])
+      assert_equal '  19', lines[3]
+    end
     # The header and the result no longer fit above the input. Restore the
-    # margins and clear the old right preview and prompt from them.
+    # margins and clear the old preview and prompt from them.
     tmux.send_keys :Space
     tmux.until do |lines|
       assert_equal ['', '', ''], lines.first(3)
@@ -2136,26 +2141,43 @@ class TestPreview < TestInteractive
     end
   end
 
-  def test_hide_preview_after_wait_switches_layout
+  def test_trigger_preview_uses_changed_window_size
+    tmux.send_keys "seq 2 | #{FZF} --sync --bind 'space:trigger(x)+change-preview-window(up,3)," \
+                   "x:preview(echo rows=$FZF_PREVIEW_LINES)'", :Enter
+    tmux.until { |lines| assert_equal 2, lines.match_count }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_match(/^│ rows=3 /, lines[1]) }
+  end
+
+  def test_hide_preview_with_nested_wait
     assert tmux.resize(width: 80, height: 8)
     tmux.send_keys ": | #{FZF} --sync --preview 'echo PREVIEW' --preview-window 'up,99%,<6(right,50%)' " \
-                   "--bind 'space:reload-sync(seq 1)+wait+hide-preview'", :Enter
-    tmux.until { |lines| assert_match(/^│ PREVIEW/, lines[1]) }
-    # The first result leaves only five rows above the list. Hide the
-    # newly selected right preview before drawing the result.
+                   "--bind 'space:trigger(x)+hide-preview,x:reload-sync(seq 1)+wait,r:reload-sync(:)+wait+show-preview'", :Enter
+    # Reserving a result leaves five rows for the upper preview, so the
+    # right layout should apply even when the input is empty.
+    check_empty = proc do |lines|
+      assert_includes lines[-2], '0/0'
+      assert_match(/^ +│ PREVIEW/, lines[1])
+    end
+    tmux.until(&check_empty)
     tmux.send_keys :Space
     tmux.until do |lines|
       assert_equal 1, lines.match_count
       assert_equal '> 1', lines[-3]
       refute lines.any_include?('PREVIEW')
     end
+    tmux.send_keys :r
+    tmux.until(&check_empty)
   end
 
-  def test_show_preview_on_one_after_layout_switch
+  def test_show_preview_on_one_with_hidden_alternative
     assert tmux.resize(width: 80, height: 8)
     tmux.send_keys ": | #{FZF} --sync --preview 'echo PREVIEW' --preview-window 'up,99%,<6(right,50%,hidden)' " \
                    "--bind 'space:reload-sync(seq 1),one:show-preview'", :Enter
-    tmux.until { |lines| assert_match(/^│ PREVIEW/, lines[1]) }
+    tmux.until do |lines|
+      assert_includes lines[-2], '0/0'
+      refute lines.any_include?('PREVIEW')
+    end
     tmux.send_keys :Space
     tmux.until do |lines|
       assert_equal 1, lines.match_count
@@ -2168,9 +2190,11 @@ class TestPreview < TestInteractive
     tmux.send_keys "seq 3 | #{FZF} --sync --header-lines 3 --preview 'echo lines=$FZF_PREVIEW_LINES' " \
                    "--preview-window 'up,50%,<4(right,50%)' " \
                    "--bind 'a:reload-sync(seq 4)+wait+refresh-preview,b:reload-sync(seq 3),zero:refresh-preview'", :Enter
+    # All three header lines fit only when the input has no results.
+    # In that case the upper preview gives up one row to fit the header.
     check_empty = proc do |lines|
       assert_equal 0, lines.match_count
-      assert_includes lines[1], '│ lines=6'
+      assert_match(/^│ lines=1 /, lines[1])
     end
     tmux.until(&check_empty)
     tmux.send_keys :a
@@ -2460,6 +2484,21 @@ class TestPreview < TestInteractive
     end
     assert tmux.resize(width: 80)
     tmux.until { |lines| assert_includes lines[-2], 'P-1' }
+  end
+
+  def test_adaptive_height_after_empty_input_reload
+    tmux.send_keys ": | #{FZF} --sync --height '~8' --header H --margin 1,0 --preview 'echo PREVIEW' " \
+                   "--preview-window 'up,50%,<4(right,50%)' --bind 'space:reload-sync(seq 1)'", :Enter
+    tmux.until { |lines| assert_match(/^│ PREVIEW/, lines[-5]) }
+    tmux.send_keys :Space
+    tmux.until { |lines| assert_equal 1, lines.match_count }
+    # A full redraw should keep the original eight rows. Type a query
+    # to distinguish the redrawn prompt from the previous frame.
+    tmux.send_keys 'C-l', '1'
+    tmux.until do |lines|
+      assert_equal '> 1', lines.last
+      assert_match(/^│ PREVIEW/, lines[-7])
+    end
   end
 
   def test_adaptive_height_crosses_vertical_preview_threshold

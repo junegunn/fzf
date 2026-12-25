@@ -1132,9 +1132,9 @@ e.g.
 .RE
 
 * You can specify one alternative layout to use when the preview window falls
-below a size threshold. fzf checks the threshold using the configured preview
-size for the current terminal dimensions. Dragging the preview border does
-not trigger a layout change.
+below a size threshold. fzf checks the configured preview size for the current
+terminal dimensions, reserving one result row even when the input is empty.
+Dragging the preview border does not trigger a layout change.
 
 .RS
 e.g.
