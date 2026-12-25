@@ -140,7 +140,7 @@ function fzf_key_bindings
 
     # Set tabstop length - use user value if set
     set -l defaults (__fzf_defaults '--tabstop=4')
-    set -l tabstop (string match -rga -- '--tabstop(?:=|\\s+)(?:0*)(\\d+)' "$defaults $FZF_CTRL_R_OPTS")[-1]
+    set -l tabstop (string match -rga -- '--tabstop(?:=|\\s+)["\']?0*([1-9]\\d*)' "$defaults $FZF_CTRL_R_OPTS")[-1]
 
     # Set the time format of command prefix (customizable by user variable)
     if test -n "$FZF_CTRL_R_TIMEFORMAT"
@@ -299,7 +299,7 @@ function fzf_key_bindings
       "--bind='alt-enter:execute-silent(unlink -- $no_reformat_flag &>/dev/null)+accept'" \
       "--bind='shift-delete:execute-silent(cat {+sf3..} >>$delete_file)+exclude-multi'" \
       "--bind=ctrl-r:toggle-sort,alt-r:toggle-raw --highlight-line $FZF_CTRL_R_OPTS" \
-      "--accept-nth=3.. --delimiter='\t' --tabstop=$tabstop --ansi --read0 --print0" \
+      "--accept-nth=3.. --delimiter='\t' --ansi --read0 --print0" \
       '--with-shell='(string escape -n -- (status fish-path)" -C $subshell_functions -c"))
 
     # Options file is already processed by __fzf_defaults
