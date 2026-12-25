@@ -23,11 +23,17 @@ CHANGELOG
 - Fixed `--walker-skip` ignoring multi-component patterns such as `target/build` on MSYS2 and Git Bash (#4995) (@PohpeDJH)
 - Fixed `{f}`, `{+f}`, and other file placeholders failing when the temporary file path contains spaces or shell metacharacters (#4980)
     - fzf now quotes the path automatically. If you already quote the placeholder, remove the surrounding quotes or use the `r` flag (e.g. `{+rf}`) to get the unquoted path.
-- [fish] Fixed the default value of `nth` for CTRL-R (#4992)
 - [vim] Fixed `fzf#run` with a list source failing on Windows with Neovim 0.13 (#4988) (@DanSM-5)
 - [vim] Fixed two issues on Windows with Neovim 0.13
     - Selecting the file open in the current window ran `:edit` on it, which fails with E37 when the buffer has unsaved changes
     - The `:FZF` prompt showed mixed path separators, e.g. `~/g/fzf\`
+- [fish] Added custom time format support for command prefix in CTRL-R, and fixed some issues (#4993) (#4996) (@bitraid)
+    - Added the variable `FZF_CTRL_R_TIMEFORMAT` that accepts a user defined time format for the command prefix (#4990)
+    - Added support for user defined `--tabstop` values, allowing to increase or decrease the distance between commands and their prefixes
+    - Added automatic alignment of wrapped text in list, for the user defined `--with-nth` values `1,3..`, `2..`, `3..`
+    - Fixed the automatic prefix selection not working correctly with `--popup`
+    - Fixed a regression where `--nth` had the wrong value (#4992)
+    - Fixed the preview visibility of highlighted commands that no longer fit or are no longer truncated, right after ALT-T is pressed
 
 0.76.0
 ------
