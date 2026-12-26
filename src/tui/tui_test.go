@@ -22,6 +22,48 @@ func TestPreview2Scrollbar(t *testing.T) {
 	}
 }
 
+func TestHighlightBgUndefinedInBaseThemes(t *testing.T) {
+	// The zero value is black, which would paint every match.
+	for name, theme := range map[string]*ColorTheme{
+		"NoColorTheme": NoColorTheme, "EmptyTheme": EmptyTheme,
+		"Default16": Default16, "Dark256": Dark256, "Light256": Light256,
+	} {
+		for field, attr := range map[string]ColorAttr{
+			"MatchBg": theme.MatchBg, "CurrentMatchBg": theme.CurrentMatchBg, "SelectedMatchBg": theme.SelectedMatchBg,
+		} {
+			if attr.IsColorDefined() {
+				t.Errorf("%s.%s should be undefined: %v", name, field, attr)
+			}
+		}
+	}
+}
+
+func TestHighlightBgInheritance(t *testing.T) {
+	undefined := NewColorAttr()
+	yellow := ColorAttr{colYellow, AttrUndefined}
+	blue := ColorAttr{colBlue, AttrUndefined}
+	disabled := ColorAttr{colDefault, AttrUndefined}
+	for _, tc := range []struct {
+		match, current, selected  ColorAttr
+		wantCurrent, wantSelected Color
+	}{
+		{undefined, undefined, undefined, colUndefined, colUndefined},
+		// current-hl-bg does not inherit hl-bg, just as hl+ does not inherit hl
+		{yellow, undefined, undefined, colUndefined, colYellow},
+		{yellow, blue, blue, colBlue, colBlue},
+		// An explicit -1 disables the inherited highlight background
+		{yellow, undefined, disabled, colUndefined, colDefault},
+	} {
+		theme := *EmptyTheme
+		theme.MatchBg, theme.CurrentMatchBg, theme.SelectedMatchBg = tc.match, tc.current, tc.selected
+		InitTheme(&theme, Dark256, false, false, false, false, false, false)
+		if theme.CurrentMatchBg.Color != tc.wantCurrent || theme.SelectedMatchBg.Color != tc.wantSelected {
+			t.Errorf("%v/%v/%v: got current %v, selected %v", tc.match, tc.current, tc.selected,
+				theme.CurrentMatchBg.Color, theme.SelectedMatchBg.Color)
+		}
+	}
+}
+
 func TestWrapLine(t *testing.T) {
 	// Basic wrapping
 	lines := WrapLine("hello world", 0, 7, 8, 2)

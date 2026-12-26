@@ -13,6 +13,11 @@ CHANGELOG
     - `--scrollbar` accepts an optional third character for the secondary preview.
 - Added `restore-excluded` to restore all items excluded by `exclude` or `exclude-multi`
     - In Bash 4+ and Fish, press `CTRL-Z` during `CTRL-R` to undo all pending `SHIFT-DELETE` deletions
+- Added `hl-bg`, `current-hl-bg` (`hl-bg+`), and `selected-hl-bg` to set the background color of highlighted substrings (#3031) (#4353) (#4999)
+    ```sh
+    fzf --color hl:black,hl-bg:yellow,hl+:black,hl-bg+:bright-yellow
+    ```
+    - On highlighted characters, they replace the line background, including `alt-bg` and ANSI background colors.
 - [bash] Disabled history deletion on Bash 3, where `SHIFT-DELETE` could remove the wrong command from the history file
 - [bash] Fixed `SHIFT-DELETE` deleting the wrong history entry when a multiline command contained a tab-indented line
 - Fixed rapid key presses sometimes dropping `reload`, `reload-sync`, `change-with-nth`, `change-nth`, or `change-header-lines` before the next search

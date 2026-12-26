@@ -1805,7 +1805,7 @@ func (t *Terminal) parsePrompt(prompt string) (func(), int) {
 				return 1
 			}
 			t.printHighlighted(
-				Result{item: item}, tui.ColPrompt, tui.ColPrompt, false, false, false, 0, 0, true, preTask, nil, 0)
+				Result{item: item}, tui.ColPrompt, tui.ColPrompt, tui.NewColorAttr(), false, false, false, 0, 0, true, preTask, nil, 0)
 		})
 		t.wrap = wrap
 	}
@@ -3821,7 +3821,7 @@ func (t *Terminal) printFooter() {
 				colors: colors}
 
 			t.printHighlighted(Result{item: item},
-				tui.ColFooter, tui.ColFooter, false, false, false, line, line, true,
+				tui.ColFooter, tui.ColFooter, tui.NewColorAttr(), false, false, false, line, line, true,
 				func(markerClass) int {
 					t.footerWindow.Print(indent)
 					return indentSize
@@ -3902,7 +3902,7 @@ func (t *Terminal) printHeaderImpl(window tui.Window, borderShape tui.BorderShap
 		}
 
 		t.printHighlighted(Result{item: item},
-			tui.ColHeader, tui.ColHeader, false, false, false, line, line, true,
+			tui.ColHeader, tui.ColHeader, tui.NewColorAttr(), false, false, false, line, line, true,
 			func(markerClass) int {
 				t.window.Print(indent)
 				return indentSize
@@ -4166,7 +4166,7 @@ func (t *Terminal) printItem(result Result, line int, maxLine int, index int, cu
 			baseAttr := tui.ColNormal.Attr().Merge(t.theme.NthSelectedAttr).Merge(t.theme.NthCurrentAttr)
 			colCurrent = colCurrent.WithNewAttr(baseAttr)
 		}
-		finalLineNum = t.printHighlighted(result, colCurrent, tui.ColCurrentMatch, true, true, !matched, line, maxLine, forceRedraw, preTask, postTask, nthOverlay)
+		finalLineNum = t.printHighlighted(result, colCurrent, tui.ColCurrentMatch, t.theme.CurrentMatchBg, true, true, !matched, line, maxLine, forceRedraw, preTask, postTask, nthOverlay)
 	} else {
 		preTask := func(marker markerClass) int {
 			w := t.window.Width() - t.pointerLen
@@ -4189,9 +4189,11 @@ func (t *Terminal) printItem(result Result, line int, maxLine int, index int, cu
 			return indentSize
 		}
 		var base, match tui.ColorPair
+		matchBg := t.theme.MatchBg
 		if selected {
 			base = tui.ColSelected
 			match = tui.ColSelectedMatch
+			matchBg = t.theme.SelectedMatchBg
 		} else {
 			base = tui.ColNormal
 			match = tui.ColMatch
@@ -4204,7 +4206,7 @@ func (t *Terminal) printItem(result Result, line int, maxLine int, index int, cu
 		if selected {
 			nthOverlay = t.theme.NthSelectedAttr
 		}
-		finalLineNum = t.printHighlighted(result, base, match, false, true, !matched, line, maxLine, forceRedraw, preTask, postTask, nthOverlay)
+		finalLineNum = t.printHighlighted(result, base, match, matchBg, false, true, !matched, line, maxLine, forceRedraw, preTask, postTask, nthOverlay)
 	}
 	for i := 0; i < t.gap && finalLineNum < maxLine; i++ {
 		finalLineNum++
@@ -4325,7 +4327,7 @@ func (t *Terminal) matchForDisplay(item *Item) ([]Offset, *[]int, []Token) {
 	return offsets, pos, nil
 }
 
-func (t *Terminal) printHighlighted(result Result, colBase tui.ColorPair, colMatch tui.ColorPair, current bool, match bool, hidden bool, lineNum int, maxLineNum int, forceRedraw bool, preTask func(markerClass) int, postTask func(int, int, bool, bool, tui.ColorPair), nthOverlay tui.Attr) int {
+func (t *Terminal) printHighlighted(result Result, colBase tui.ColorPair, colMatch tui.ColorPair, matchBg tui.ColorAttr, current bool, match bool, hidden bool, lineNum int, maxLineNum int, forceRedraw bool, preTask func(markerClass) int, postTask func(int, int, bool, bool, tui.ColorPair), nthOverlay tui.Attr) int {
 	var displayWidth int
 	item := result.item
 	matchOffsets := []Offset{}
@@ -4461,6 +4463,12 @@ func (t *Terminal) printHighlighted(result Result, colBase tui.ColorPair, colMat
 
 			if offset.offset[0] < int32(from) {
 				continue
+			}
+
+			// Apply last to replace alt-bg and ANSI backgrounds while keeping
+			// the resolved foreground and attributes.
+			if offset.match && matchBg.Color >= 0 {
+				offset.color = offset.color.WithBg(tui.ColorAttr{Color: matchBg.Color, Attr: tui.AttrUndefined})
 			}
 
 			if offset.offset[1] < lineEnd {

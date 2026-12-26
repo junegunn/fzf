@@ -2125,6 +2125,52 @@ class TestCore < TestInteractive
     tmux.until { assert_includes(it[-2], '  1/100 _-_-') }
   end
 
+  # Background color of the cell at the given row and column
+  def bg_at(row, col)
+    tmux.bg_ranges[row].find { |from, to, _| col.between?(from, to) }&.last
+  end
+
+  def test_hl_bg
+    tmux.send_keys "seq 4 | sed 's/^/xfoo/' | #{FZF} --multi -q foo --bind space:toggle " \
+                   '--color hl-bg:0,hl-bg+:blue,selected-hl-bg:green,alt-bg:magenta', :Enter
+    tmux.until { |lines| assert_equal 4, lines.match_count }
+    # 'foo' spans columns 3 to 5 after the pointer, the marker, and 'x'
+    tmux.send_keys :Space
+    # The line is already blue as the current line, so wait for the selection
+    tmux.until { |lines| assert_equal 1, lines.select_count }
+    # current-hl-bg wins on a line that is both current and selected
+    wait { assert_equal %w[blue blue], [bg_at(-3, 3), bg_at(-3, 5)] }
+    tmux.send_keys :Up
+    wait do
+      assert_equal %w[green blue black], [bg_at(-3, 3), bg_at(-4, 3), bg_at(-5, 3)]
+      # hl-bg replaces alt-bg only on the highlighted characters
+      assert_equal %w[black magenta], [bg_at(-6, 3), bg_at(-6, 6)]
+    end
+  end
+
+  def test_hl_bg_over_ansi_background
+    # The highlight background must also apply when the match keeps the item's
+    # colors (hl:-1) and when it equals the line background
+    tmux.send_keys %(printf '\\033[44mfoo1\\033[m\\n\\033[44mfoo2\\033[m\\n' | #{FZF} --ansi -q foo --color dark,bg:green,hl:-1,hl-bg:green), :Enter
+    tmux.until { |lines| assert_equal 2, lines.match_count }
+    wait { assert_equal %w[green green blue], [bg_at(-4, 2), bg_at(-4, 4), bg_at(-4, 5)] }
+  end
+
+  def test_hl_bg_keeps_resolved_attributes
+    # The item keeps its own foreground and gains underline, but not the
+    # reverse attribute of fg. bg_ranges does not handle reverse.
+    # Without a pointer and a marker, no other cell is styled before the match.
+    tmux.send_keys %(printf '\\033[32;44mfoo1\\033[m\\n\\033[32;44mfoo2\\033[m\\n' | #{FZF} --ansi -q foo --pointer='' --marker='' --color dark,fg:reverse,hl:-1:underline,hl-bg:yellow), :Enter
+    tmux.until { |lines| assert_equal 2, lines.match_count }
+    wait do
+      # The rows above are empty, so no style carries over to this row
+      row = tmux.capture_ansi[-4]
+      codes = row[0...row.index('foo')].scan(/\e\[([\d;]*)m/).flatten.flat_map { it.split(';') }
+      assert_empty %w[4 32 43] - codes
+      refute_includes codes, '7'
+    end
+  end
+
   def test_info_separator_ansi_colors_and_tabs
     tmux.send_keys "seq 100 | fzf -q55 --tabstop 4 --separator $'\\x1b[33ma\\tb'", :Enter
     tmux.until { assert_includes(it[-2], '  1/100 a   ba   ba') }

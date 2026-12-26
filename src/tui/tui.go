@@ -506,6 +506,7 @@ type ColorTheme struct {
 	SelectedFg       ColorAttr
 	SelectedBg       ColorAttr
 	SelectedMatch    ColorAttr
+	SelectedMatchBg  ColorAttr
 	PreviewFg        ColorAttr
 	PreviewBg        ColorAttr
 	DarkBg           ColorAttr
@@ -516,8 +517,10 @@ type ColorTheme struct {
 	InputBorder      ColorAttr
 	InputLabel       ColorAttr
 	Match            ColorAttr
+	MatchBg          ColorAttr
 	Current          ColorAttr
 	CurrentMatch     ColorAttr
+	CurrentMatchBg   ColorAttr
 	Spinner          ColorAttr
 	Info             ColorAttr
 	Pointer          ColorAttr
@@ -1042,6 +1045,9 @@ func init() {
 		SelectedFg:       undefined,
 		SelectedBg:       undefined,
 		SelectedMatch:    undefined,
+		MatchBg:          undefined,
+		CurrentMatchBg:   undefined,
+		SelectedMatchBg:  undefined,
 		Current:          undefined,
 		CurrentMatch:     undefined,
 		Border:           undefined,
@@ -1089,6 +1095,9 @@ func init() {
 		SelectedFg:       undefined,
 		SelectedBg:       undefined,
 		SelectedMatch:    undefined,
+		MatchBg:          undefined,
+		CurrentMatchBg:   undefined,
+		SelectedMatchBg:  undefined,
 		DarkBg:           undefined,
 		Prompt:           undefined,
 		Match:            undefined,
@@ -1146,6 +1155,9 @@ func init() {
 		SelectedFg:       undefined,
 		SelectedBg:       undefined,
 		SelectedMatch:    undefined,
+		MatchBg:          undefined,
+		CurrentMatchBg:   undefined,
+		SelectedMatchBg:  undefined,
 		DarkBg:           ColorAttr{colGrey, AttrUndefined},
 		Prompt:           ColorAttr{colBlue, AttrUndefined},
 		Match:            ColorAttr{colGreen, AttrUndefined},
@@ -1203,6 +1215,9 @@ func init() {
 		SelectedFg:       undefined,
 		SelectedBg:       undefined,
 		SelectedMatch:    undefined,
+		MatchBg:          undefined,
+		CurrentMatchBg:   undefined,
+		SelectedMatchBg:  undefined,
 		DarkBg:           ColorAttr{236, AttrUndefined},
 		Prompt:           ColorAttr{110, AttrUndefined},
 		Match:            ColorAttr{108, AttrUndefined},
@@ -1260,6 +1275,9 @@ func init() {
 		SelectedFg:       undefined,
 		SelectedBg:       undefined,
 		SelectedMatch:    undefined,
+		MatchBg:          undefined,
+		CurrentMatchBg:   undefined,
+		SelectedMatchBg:  undefined,
 		DarkBg:           ColorAttr{251, AttrUndefined},
 		Prompt:           ColorAttr{25, AttrUndefined},
 		Match:            ColorAttr{66, AttrUndefined},
@@ -1390,6 +1408,7 @@ func InitTheme(theme *ColorTheme, baseTheme *ColorTheme, boldify bool, forceBlac
 	theme.SelectedFg = theme.ListFg.Merge(theme.SelectedFg)
 	theme.SelectedBg = o(theme.ListBg, theme.SelectedBg)
 	theme.SelectedMatch = o(theme.Match, theme.SelectedMatch)
+	theme.SelectedMatchBg = o(theme.MatchBg, theme.SelectedMatchBg)
 
 	ghost := theme.Ghost
 	if ghost.IsUndefined() {

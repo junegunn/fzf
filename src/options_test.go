@@ -377,6 +377,15 @@ func TestColorSpec(t *testing.T) {
 	if customized.Fg != tui.Dark256.Fg || customized.Bg == tui.Dark256.Bg {
 		t.Errorf("color not customized")
 	}
+
+	_, customized, err := parseTheme(theme, "hl-bg:1,current-hl-bg:2,selected-hl-bg:3:bold")
+	if err != nil || customized.MatchBg.Color != 1 || customized.CurrentMatchBg.Color != 2 || customized.SelectedMatchBg.Color != 3 {
+		t.Errorf("highlight backgrounds not customized: %v", err)
+	}
+	_, customized, _ = parseTheme(theme, "hl-bg+:#ff0000")
+	if customized.CurrentMatchBg.Color != tui.HexToColor("#ff0000") {
+		t.Errorf("hl-bg+ should be an alias of current-hl-bg: %v", customized.CurrentMatchBg)
+	}
 }
 
 func TestDefaultCtrlNP(t *testing.T) {
