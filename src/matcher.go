@@ -213,9 +213,7 @@ func (m *Matcher) scan(request MatchRequest) MatchResult {
 			return MatchResult{cancelled: wait()}
 		}
 
-		if time.Since(startedAt) > progressMinDuration {
-			m.eventBox.Set(EvtSearchProgress, float32(count)/float32(numChunks))
-		}
+		m.reportProgress(startedAt, count, numChunks)
 	}
 
 	partialResults := make([][]Result, numWorkers)
@@ -225,6 +223,14 @@ func (m *Matcher) scan(request MatchRequest) MatchResult {
 	}
 	merger := NewMerger(pattern, partialResults, m.sort && request.pattern.sortable, m.tac, request.revision, minIndex, maxIndex)
 	return MatchResult{merger: merger, passMerger: passMerger}
+}
+
+func (m *Matcher) reportProgress(startedAt time.Time, count, total int) {
+	if time.Since(startedAt) > progressMinDuration {
+		// The coordinator can hold the event box while waiting for
+		// CancelScan. Never wait for it while holding scanMutex.
+		m.eventBox.TrySet(EvtSearchProgress, float32(count)/float32(total))
+	}
 }
 
 // Reset is called to interrupt/signal the ongoing search

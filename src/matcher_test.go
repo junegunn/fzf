@@ -2,9 +2,35 @@ package fzf
 
 import (
 	"testing"
+	"time"
 
 	"github.com/junegunn/fzf/src/util"
 )
+
+func TestMatcherProgressDoesNotBlock(t *testing.T) {
+	matcher := Matcher{eventBox: util.NewEventBox()}
+	startedAt := time.Now().Add(-2 * progressMinDuration)
+	matcher.reportProgress(startedAt, 1, 4)
+	if !matcher.eventBox.Peek(EvtSearchProgress) {
+		t.Fatal("missing progress update")
+	}
+	matcher.eventBox.Wait(func(events *util.Events) {
+		// The coordinator holds the event lock while canceling a scan.
+		done := make(chan struct{})
+		go func() {
+			matcher.reportProgress(startedAt, 2, 4)
+			close(done)
+		}()
+		select {
+		case <-done:
+			if got := (*events)[EvtSearchProgress]; got != float32(0.25) {
+				t.Errorf("unexpected progress update: %v", got)
+			}
+		case <-time.After(time.Second):
+			t.Error("progress update blocked on the coordinator")
+		}
+	})
+}
 
 func TestMatcherKeepsLatestRequest(t *testing.T) {
 	for _, cancelLast := range []bool{false, true} {
