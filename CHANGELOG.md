@@ -18,6 +18,7 @@ CHANGELOG
     - `change-with-nth` now removes selections that no longer match even when a previous search finishes late
 - Fixed missing matches when using `change-nth` during a search or `reload-sync`
 - Fixed `reload` sometimes showing an incomplete list while new input was still arriving
+- Fixed a race when a background action closed fzf in the tcell renderer (used in fullscreen mode on Windows)
 - Exported the current footer label to child processes as `FZF_FOOTER_LABEL` (#4787)
 - Fixed spaces before an image in the preview window being ignored, e.g. with `chafa --align hcenter` (#4984)
     - The image is moved left if needed, so that it stays inside the preview window

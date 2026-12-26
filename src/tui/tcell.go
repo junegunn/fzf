@@ -37,7 +37,32 @@ func (p ColorPair) style() tcell.Style {
 	return style.Foreground(asTcellColor(p.Fg())).Background(asTcellColor(p.Bg()))
 }
 
+type FullscreenRenderer struct {
+	screen          tcell.Screen
+	prevMouseButton tcell.ButtonMask
+	seenResize      bool
+	theme           *ColorTheme
+	mouse           bool
+	forceBlack      bool
+	tabstop         int
+	prevDownTime    time.Time
+	clicks          [][2]int
+	showCursor      bool
+}
+
+func NewFullscreenRenderer(theme *ColorTheme, forceBlack bool, mouse bool, tabstop int) Renderer {
+	return &FullscreenRenderer{
+		theme:        theme,
+		mouse:        mouse,
+		forceBlack:   forceBlack,
+		tabstop:      tabstop,
+		prevDownTime: time.Unix(0, 0),
+		clicks:       [][2]int{},
+		showCursor:   true}
+}
+
 type TcellWindow struct {
+	screen        tcell.Screen
 	color         bool
 	windowType    WindowType
 	top           int
@@ -76,7 +101,7 @@ func (w *TcellWindow) Height() int {
 func (w *TcellWindow) Refresh() {
 	if w.moveCursor {
 		if w.showCursor {
-			_screen.ShowCursor(w.left+w.lastX, w.top+w.lastY)
+			w.screen.ShowCursor(w.left+w.lastX, w.top+w.lastY)
 		}
 		w.moveCursor = false
 	}
@@ -99,7 +124,7 @@ const (
 )
 
 func (r *FullscreenRenderer) Bell() {
-	_screen.Beep()
+	r.screen.Beep()
 }
 
 func (r *FullscreenRenderer) HideCursor() {
@@ -153,16 +178,8 @@ func (c Color) Style() tcell.Color {
 	}
 }
 
-// handle the following as private members of FullscreenRenderer instance
-// they are declared here to prevent introducing tcell library in non-windows builds
-var (
-	_screen          tcell.Screen
-	_prevMouseButton tcell.ButtonMask
-	_initialResize   bool = true
-)
-
 func (r *FullscreenRenderer) getScreen() (tcell.Screen, error) {
-	if _screen == nil {
+	if r.screen == nil {
 		s, e := tcell.NewScreen()
 		if e != nil {
 			return nil, e
@@ -170,9 +187,9 @@ func (r *FullscreenRenderer) getScreen() (tcell.Screen, error) {
 		if !r.showCursor {
 			s.HideCursor()
 		}
-		_screen = s
+		r.screen = s
 	}
-	return _screen, nil
+	return r.screen, nil
 }
 
 func (r *FullscreenRenderer) initScreen() error {
@@ -210,12 +227,12 @@ func (r *FullscreenRenderer) Top() int {
 }
 
 func (r *FullscreenRenderer) MaxX() int {
-	ncols, _ := _screen.Size()
+	ncols, _ := r.screen.Size()
 	return int(ncols)
 }
 
 func (r *FullscreenRenderer) MaxY() int {
-	_, nlines := _screen.Size()
+	_, nlines := r.screen.Size()
 	return int(nlines)
 }
 
@@ -228,8 +245,8 @@ func (w *TcellWindow) Y() int {
 }
 
 func (r *FullscreenRenderer) Clear() {
-	_screen.Sync()
-	_screen.Clear()
+	r.screen.Sync()
+	r.screen.Clear()
 }
 
 func (r *FullscreenRenderer) NeedScrollbarRedraw() bool {
@@ -246,12 +263,12 @@ func (r *FullscreenRenderer) Refresh() {
 
 // TODO: Pixel width and height not implemented
 func (r *FullscreenRenderer) Size() TermSize {
-	cols, lines := _screen.Size()
+	cols, lines := r.screen.Size()
 	return TermSize{lines, cols, 0, 0}
 }
 
 func (r *FullscreenRenderer) GetChar(cancellable bool) Event {
-	ev := _screen.PollEvent()
+	ev := r.screen.PollEvent()
 	switch ev := ev.(type) {
 	case *tcell.EventPaste:
 		if ev.Start() {
@@ -261,8 +278,8 @@ func (r *FullscreenRenderer) GetChar(cancellable bool) Event {
 	case *tcell.EventResize:
 		// Ignore the first resize event
 		// https://github.com/gdamore/tcell/blob/v2.7.0/TUTORIAL.md?plain=1#L18
-		if _initialResize {
-			_initialResize = false
+		if !r.seenResize {
+			r.seenResize = true
 			return Event{Invalid, 0, nil}
 		}
 		return Event{Resize, 0, nil}
@@ -281,8 +298,8 @@ func (r *FullscreenRenderer) GetChar(cancellable bool) Event {
 		shift := (mod & tcell.ModShift) > 0
 
 		// since we dont have mouse down events (unlike LightRenderer), we need to track state in prevButton
-		prevButton, button := _prevMouseButton, ev.Buttons()
-		_prevMouseButton = button
+		prevButton, button := r.prevMouseButton, ev.Buttons()
+		r.prevMouseButton = button
 		drag := prevButton == button
 
 		switch {
@@ -713,19 +730,20 @@ func (r *FullscreenRenderer) CancelGetChar() {
 
 func (r *FullscreenRenderer) Pause(clear bool) {
 	if clear {
-		_screen.Suspend()
+		r.screen.Suspend()
 	}
 }
 
 func (r *FullscreenRenderer) Resume(clear bool, sigcont bool) {
 	if clear {
-		_screen.Resume()
+		r.screen.Resume()
 	}
 }
 
 func (r *FullscreenRenderer) Close() {
-	_screen.Fini()
-	_screen = nil
+	// Fini wakes a concurrent PollEvent. Keep its screen reference valid
+	// even if the input loop is just entering GetChar.
+	r.screen.Fini()
 }
 
 func (r *FullscreenRenderer) RefreshWindows(windows []Window) {
@@ -733,7 +751,7 @@ func (r *FullscreenRenderer) RefreshWindows(windows []Window) {
 	for _, w := range windows {
 		w.Refresh()
 	}
-	_screen.Show()
+	r.screen.Show()
 }
 
 func (r *FullscreenRenderer) NewWindow(top int, left int, width int, height int, windowType WindowType, borderStyle BorderStyle, erase bool) Window {
@@ -755,6 +773,7 @@ func (r *FullscreenRenderer) NewWindow(top int, left int, width int, height int,
 		normal = ColPreview2
 	}
 	w := &TcellWindow{
+		screen:      r.screen,
 		color:       r.theme.Colored,
 		windowType:  windowType,
 		top:         top,
@@ -769,16 +788,13 @@ func (r *FullscreenRenderer) NewWindow(top int, left int, width int, height int,
 	return w
 }
 
-func fill(x, y, w, h int, n ColorPair, r rune) {
-	for ly := 0; ly <= h; ly++ {
-		for lx := 0; lx <= w; lx++ {
-			_screen.SetContent(x+lx, y+ly, r, nil, n.style())
+func (w *TcellWindow) Erase() {
+	style := w.normal.style()
+	for y := range w.height {
+		for x := range w.width {
+			w.screen.SetContent(w.left+x, w.top+y, ' ', nil, style)
 		}
 	}
-}
-
-func (w *TcellWindow) Erase() {
-	fill(w.left, w.top, w.width-1, w.height-1, w.normal, ' ')
 	w.drawBorder(false)
 }
 
@@ -813,7 +829,7 @@ func (w *TcellWindow) Move(y int, x int) {
 func (w *TcellWindow) MoveAndClear(y int, x int) {
 	w.Move(y, x)
 	for i := w.lastX; i < w.width; i++ {
-		_screen.SetContent(i+w.left, w.lastY+w.top, rune(' '), nil, w.normal.style())
+		w.screen.SetContent(i+w.left, w.lastY+w.top, rune(' '), nil, w.normal.style())
 	}
 	w.lastX = x
 }
@@ -890,7 +906,7 @@ func (w *TcellWindow) printString(text string, pair ColorPair) {
 		var xPos = w.left + w.lastX + lx
 		var yPos = w.top + w.lastY
 		if xPos < (w.left+w.width) && yPos < (w.top+w.height) {
-			_screen.SetContent(xPos, yPos, rs[0], rs[1:], st)
+			w.screen.SetContent(xPos, yPos, rs[0], rs[1:], st)
 		}
 		lx += util.StringWidth(string(rs))
 	}
@@ -940,7 +956,7 @@ func (w *TcellWindow) renderGraphemes(text string, style tcell.Style) {
 		xPos := w.left + w.lastX
 		yPos := w.top + w.lastY
 		if xPos < (w.left+w.width) && yPos < (w.top+w.height) {
-			_screen.SetContent(xPos, yPos, rs[0], rs[1:], st)
+			w.screen.SetContent(xPos, yPos, rs[0], rs[1:], st)
 		}
 		w.lastX += util.StringWidth(string(rs))
 	}
@@ -955,7 +971,7 @@ func (w *TcellWindow) renderWrapSign(style tcell.Style) {
 	gr := uniseg.NewGraphemes(sign)
 	for gr.Next() {
 		rs := gr.Runes()
-		_screen.SetContent(w.left+w.lastX, w.top+w.lastY, rs[0], rs[1:], style.Dim(true))
+		w.screen.SetContent(w.left+w.lastX, w.top+w.lastY, rs[0], rs[1:], style.Dim(true))
 		w.lastX += uniseg.StringWidth(string(rs))
 	}
 }
@@ -1047,13 +1063,13 @@ func (w *TcellWindow) drawHLine(y int, line, leftCap, rightCap rune, style tcell
 		rw = runeWidth(rightCap)
 	}
 	for x := left + lw; x <= right-rw-hw; x += hw {
-		_screen.SetContent(x, y, line, nil, style)
+		w.screen.SetContent(x, y, line, nil, style)
 	}
 	if leftCap != 0 {
-		_screen.SetContent(left, y, leftCap, nil, style)
+		w.screen.SetContent(left, y, leftCap, nil, style)
 	}
 	if rightCap != 0 {
-		_screen.SetContent(right-rw, y, rightCap, nil, style)
+		w.screen.SetContent(right-rw, y, rightCap, nil, style)
 	}
 }
 
@@ -1100,12 +1116,12 @@ func (w *TcellWindow) PaintSectionFrame(topContent, bottomContent int, windowTyp
 	for row := topContent; row <= bottomContent; row++ {
 		y := w.top + row
 		if hasLeft {
-			_screen.SetContent(left, y, w.borderStyle.left, nil, style)
-			_screen.SetContent(left+leftW, y, ' ', nil, style)
+			w.screen.SetContent(left, y, w.borderStyle.left, nil, style)
+			w.screen.SetContent(left+leftW, y, ' ', nil, style)
 		}
 		if hasRight {
-			_screen.SetContent(right-rightW-1, y, ' ', nil, style)
-			_screen.SetContent(right-rightW, y, w.borderStyle.right, nil, style)
+			w.screen.SetContent(right-rightW-1, y, ' ', nil, style)
+			w.screen.SetContent(right-rightW, y, w.borderStyle.right, nil, style)
 		}
 	}
 	if edge == SectionEdgeTop && shape.HasTop() {
@@ -1177,10 +1193,10 @@ func (w *TcellWindow) drawBorder(onlyHorizontal bool) {
 				continue
 			}
 			if hasLeft {
-				_screen.SetContent(left, y, w.borderStyle.left, nil, style)
+				w.screen.SetContent(left, y, w.borderStyle.left, nil, style)
 			}
 			if hasRight {
-				_screen.SetContent(right-vw, y, w.borderStyle.right, nil, style)
+				w.screen.SetContent(right-vw, y, w.borderStyle.right, nil, style)
 			}
 		}
 	}

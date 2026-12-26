@@ -19,6 +19,12 @@ func HasFullscreenRenderer() bool {
 
 var DefaultBorderShape = BorderRounded
 
+type FullscreenRenderer struct{}
+
+func NewFullscreenRenderer(theme *ColorTheme, forceBlack bool, mouse bool, tabstop int) Renderer {
+	return &FullscreenRenderer{}
+}
+
 func (r *FullscreenRenderer) Init() error                        { return nil }
 func (r *FullscreenRenderer) DefaultTheme() *ColorTheme          { return nil }
 func (r *FullscreenRenderer) Resize(maxHeightFunc func(int) int) {}

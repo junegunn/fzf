@@ -957,28 +957,6 @@ type Window interface {
 	SetWrapSign(string, int)
 }
 
-type FullscreenRenderer struct {
-	theme        *ColorTheme
-	mouse        bool
-	forceBlack   bool
-	tabstop      int
-	prevDownTime time.Time
-	clicks       [][2]int
-	showCursor   bool
-}
-
-func NewFullscreenRenderer(theme *ColorTheme, forceBlack bool, mouse bool, tabstop int) Renderer {
-	r := &FullscreenRenderer{
-		theme:        theme,
-		mouse:        mouse,
-		forceBlack:   forceBlack,
-		tabstop:      tabstop,
-		prevDownTime: time.Unix(0, 0),
-		clicks:       [][2]int{},
-		showCursor:   true}
-	return r
-}
-
 var (
 	NoColorTheme *ColorTheme
 	EmptyTheme   *ColorTheme

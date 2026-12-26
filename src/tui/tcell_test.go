@@ -3,11 +3,10 @@
 package tui
 
 import (
-	"os"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/junegunn/fzf/src/util"
 )
 
 func assert(t *testing.T, context string, got any, want any) bool {
@@ -19,31 +18,43 @@ func assert(t *testing.T, context string, got any, want any) bool {
 	}
 }
 
+func simulatedRenderer(t *testing.T) *FullscreenRenderer {
+	t.Helper()
+	r := &FullscreenRenderer{screen: tcell.NewSimulationScreen("UTF-8")}
+	if err := r.initScreen(); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestTcellResizeAndClose(t *testing.T) {
+	for range 2 {
+		r := simulatedRenderer(t)
+		// Only the first resize of each session is ignored.
+		for _, want := range []EventType{Invalid, Resize} {
+			r.screen.PostEventWait(tcell.NewEventResize(80, 24))
+			if got := r.GetChar(false).Type; got != want {
+				t.Fatalf("resize: got %v, want %v", got, want)
+			}
+		}
+
+		// The render loop can exit while the input loop starts another read.
+		done := make(chan Event, 1)
+		go func() { done <- r.GetChar(false) }()
+		r.Close()
+		select {
+		case event := <-done:
+			if event.Type != Invalid {
+				t.Fatalf("unexpected event after close: %v", event)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("closing the screen did not unblock GetChar")
+		}
+	}
+}
+
 // Test the handling of the tcell keyboard events.
 func TestGetCharEventKey(t *testing.T) {
-	if util.IsTty(os.Stdout) {
-		// This test is skipped when output goes to terminal, because it causes
-		// some glitches:
-		// - output lines may not start at the beginning of a row which makes
-		//   the output unreadable
-		// - terminal may get cleared which prevents you from seeing results of
-		//   previous tests
-		// Good ways to prevent the glitches are piping the output to a pager
-		// or redirecting to a file. I've found `less +G` to be trouble-free.
-		t.Skip("Skipped because this test misbehaves in terminal, pipe to a pager or redirect output to a file to run it safely.")
-	} else if testing.Verbose() {
-		// I have observed a behaviour when this test outputted more than 8192
-		// bytes (32*256) into the 'less' pager, both the go's test executable
-		// and the pager hanged. The go's executable was blocking on printing.
-		// I was able to create minimal working example of that behaviour, but
-		// that example hanged after 12256 bytes (32*(256+127)).
-		t.Log("If you are piping this test to a pager and it hangs, make the pager greedy for input, e.g. 'less +G'.")
-	}
-
-	if !HasFullscreenRenderer() {
-		t.Skip("Can't test FullscreenRenderer.")
-	}
-
 	// construct test cases
 	type giveKey struct {
 		Type tcell.Key
@@ -253,37 +264,24 @@ func TestGetCharEventKey(t *testing.T) {
 		{giveKey{tcell.KeyPause, 0, tcell.ModNone}, wantKey{Invalid, 0, nil}},  // unhandled
 
 	}
-	r := NewFullscreenRenderer(&ColorTheme{}, false, false, 8)
-	r.Init()
+	r := simulatedRenderer(t)
+	defer r.Close()
 
 	// run and evaluate the tests
-	initialResizeAsInvalid := true
 	for _, test := range tests {
 		// generate key event
 		giveEvent := tcell.NewEventKey(test.giveKey.Type, test.giveKey.Char, test.giveKey.Mods)
-		_screen.PostEventWait(giveEvent)
+		r.screen.PostEventWait(giveEvent)
 		t.Logf("giveEvent = %T{key: %v, ch: %q (%[3]v), mod: %#04b}\n", giveEvent, giveEvent.Key(), giveEvent.Rune(), giveEvent.Modifiers())
 
 		// process the event in fzf and evaluate the test
 		gotEvent := r.GetChar(true)
-		// skip Resize events, those are sometimes put in the buffer outside of this test
-		if initialResizeAsInvalid && gotEvent.Type == Invalid {
-			t.Logf("Resize as Invalid swallowed")
-			initialResizeAsInvalid = false
-			gotEvent = r.GetChar(true)
-		}
-		if gotEvent.Type == Resize {
-			t.Logf("Resize swallowed")
-			gotEvent = r.GetChar(true)
-		}
 		t.Logf("wantEvent = %T{Type: %v, Char: %q (%[3]v)}\n", test.wantKey, test.wantKey.Type, test.wantKey.Char)
 		t.Logf("gotEvent = %T{Type: %v, Char: %q (%[3]v)}\n", gotEvent, gotEvent.Type, gotEvent.Char)
 
 		assert(t, "r.GetChar(true).Type", gotEvent.Type, test.wantKey.Type)
 		assert(t, "r.GetChar(true).Char", gotEvent.Char, test.wantKey.Char)
 	}
-
-	r.Close()
 }
 
 /*
