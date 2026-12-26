@@ -449,6 +449,35 @@ class TestExec < TestInteractive
     tmux.until { |lines| assert_includes lines, '/dev/tty' }
   end
 
+  def test_become_stops_event_handlers
+    opts = "--bind 'x:up+select+change-query(2)+become(echo FIRST-{}-{q}),change:become(echo SECOND)," \
+           "focus:execute-silent(test {} = 2 && echo focus >> #{tempname}),multi:execute-silent(echo multi >> #{tempname})'"
+    tmux.send_keys "seq 3 | #{fzf(:sync, :multi, opts)}", :Enter
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+    tmux.send_keys :x
+    assert_equal 'FIRST-2-2', fzf_output
+    refute_path_exists tempname
+  end
+
+  def test_become_without_match
+    opts = "--query z --bind 'x:become(echo {})+clear-query,change:become(echo cleared)'"
+    tmux.send_keys "seq 3 | #{fzf(:sync, opts)}", :Enter
+    tmux.until { |lines| assert_equal [0, 3], lines.counts.first(2) }
+    tmux.send_keys :x
+    assert_equal 'cleared', fzf_output
+  end
+
+  def test_become_in_trigger
+    Dir.mktmpdir do |dir|
+      opts = "--bind 'x:reload(cat {f})+trigger(a,b),a:become(echo FIRST),b:become(echo SECOND)'"
+      tmux.send_keys "seq 3 | TMPDIR=#{dir.shellescape} #{fzf(:sync, opts)}", :Enter
+      tmux.until { |lines| assert_equal 3, lines.match_count }
+      tmux.send_keys :x
+      assert_equal 'FIRST', fzf_output
+      assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
+    end
+  end
+
   def test_become_during_reload
     Dir.mktmpdir do |dir|
       opts = "--bind 'r:reload(echo $$ > #{tempname}; cat {f}; sleep 10),enter:become(echo became-{})'"

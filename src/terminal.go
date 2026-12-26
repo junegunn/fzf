@@ -7047,6 +7047,9 @@ func (t *Terminal) Loop() error {
 	}()
 
 	looping := true
+	// A nested action or background callback can commit to replacing fzf.
+	// No more bindings should run while we wait for cleanup before exec.
+	becoming := false
 	barrier := make(chan bool)
 	go func() {
 		for {
@@ -7376,7 +7379,7 @@ func (t *Terminal) Loop() error {
 
 		var doAction func(*action) bool
 		doActions := func(actions []*action) bool {
-			for iter := 0; iter <= maxFocusEvents; iter++ {
+			for iter := 0; iter <= maxFocusEvents && !becoming; iter++ {
 				currentIndex := t.currentIndex()
 				for i, action := range actions {
 					if action.t == actWait {
@@ -7420,7 +7423,7 @@ func (t *Terminal) Loop() error {
 						return true
 					}
 					// A terminal action performed. We should stop processing more.
-					if !looping {
+					if !looping || becoming {
 						break
 					}
 				}
@@ -7499,6 +7502,9 @@ func (t *Terminal) Loop() error {
 			case actAsync:
 				inBgCallback = true
 				for _, callback := range callbacks {
+					if becoming {
+						break
+					}
 					if t.bgVersion == callback.version {
 						callback.callback()
 						applyInput()
@@ -7519,7 +7525,7 @@ func (t *Terminal) Loop() error {
 						// the reader and cleaned up any pending reloads.
 						t.become = func() { t.executor.Become(t.ttyin, env, command) }
 					}
-					req(reqBecome)
+					becoming = true
 				}
 			case actBell:
 				t.tui.Bell()
@@ -8920,7 +8926,7 @@ func (t *Terminal) Loop() error {
 			if len(actions) == 0 {
 				actions = t.keymap[event.Comparable()]
 			}
-			if len(actions) == 0 && event.Type == tui.Rune {
+			if len(actions) == 0 && event.Type == tui.Rune && !becoming {
 				doAction(&action{t: actChar})
 			} else if !doActions(actions) {
 				continue
@@ -8961,6 +8967,14 @@ func (t *Terminal) Loop() error {
 				continue
 			}
 			req(reqList)
+		}
+
+		// Skip any queued reload, preview refresh and background work.
+		if becoming {
+			newCommand.cleanup()
+			t.mutex.Unlock()
+			t.reqBox.Set(reqBecome, nil)
+			return nil
 		}
 
 		// An edit can clear a search override even if a later action
