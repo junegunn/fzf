@@ -40,6 +40,11 @@ func (chars *Chars) SetText(text Chars) {
 	chars.trimLengthKnown, chars.trimLength = text.trimLengthKnown, text.trimLength
 }
 
+// UncachedCopy shares the text without reading the fields written by TrimLength.
+func (chars *Chars) UncachedCopy() Chars {
+	return Chars{slice: chars.slice, flags: chars.flags, Index: chars.Index}
+}
+
 // Rune ranges that case folding or normalization can turn into ASCII, derived
 // from algo's normalization table and unicode.ToLower, then merged. They are a
 // superset of the exact set, which TestMayFoldToAsciiIsSuperset in the algo

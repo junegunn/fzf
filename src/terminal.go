@@ -432,6 +432,7 @@ type Terminal struct {
 	eventChan         chan tui.Event
 	timerChan         chan tui.Event
 	slab              *util.Slab
+	matchScratch      Item
 	theme             *tui.ColorTheme
 	tui               tui.Renderer
 	ttyDefault        string
@@ -4265,13 +4266,31 @@ func (t *Terminal) overflow(runes []rune, max int) bool {
 	return t.displayWidthWithLimit(runes, 0, max) > max
 }
 
+// The next search may already be updating this item's caches for different fields.
+func (t *Terminal) matchForDisplay(item *Item) ([]Offset, *[]int, []Token) {
+	pattern := t.resultMerger.pattern
+	if pattern == nil {
+		return nil, nil, nil
+	}
+	// Reuse storage under the terminal lock, just like the matching slab.
+	t.matchScratch = item.uncachedCopy()
+	_, offsets, pos := pattern.MatchItem(&t.matchScratch, true, t.slab)
+	cached := t.matchScratch.transformed
+	t.matchScratch = Item{}
+	if cached != nil && compareRanges(pattern.nth, t.nthCurrent) {
+		return offsets, pos, cached.tokens
+	}
+	return offsets, pos, nil
+}
+
 func (t *Terminal) printHighlighted(result Result, colBase tui.ColorPair, colMatch tui.ColorPair, current bool, match bool, hidden bool, lineNum int, maxLineNum int, forceRedraw bool, preTask func(markerClass) int, postTask func(int, int, bool, bool, tui.ColorPair), nthOverlay tui.Attr) int {
 	var displayWidth int
 	item := result.item
 	matchOffsets := []Offset{}
 	var pos *[]int
-	if match && t.resultMerger.pattern != nil {
-		_, matchOffsets, pos = t.resultMerger.pattern.MatchItem(item, true, t.slab)
+	var nthTokens []Token
+	if match {
+		matchOffsets, pos, nthTokens = t.matchForDisplay(item)
 	}
 	charOffsets := matchOffsets
 	if pos != nil {
@@ -4311,14 +4330,11 @@ func (t *Terminal) printHighlighted(result Result, colBase tui.ColorPair, colMat
 			colBase = colBase.WithNewAttr(nthAttrFinal)
 		}
 		if !wholeCovered && t.nthAttr > 0 {
-			var tokens []Token
-			if item.transformed != nil && item.transformed.revision == t.resultMerger.revision {
-				tokens = item.transformed.tokens
-			} else {
-				tokens = Transform(Tokenize(item.text.ToString(), t.delimiter), t.nthCurrent)
+			if nthTokens == nil {
+				nthTokens = Transform(Tokenize(item.text.ToString(), t.delimiter), t.nthCurrent)
 			}
-			nthOffsets = make([]Offset, len(tokens))
-			for i, token := range tokens {
+			nthOffsets = make([]Offset, len(nthTokens))
+			for i, token := range nthTokens {
 				start := token.prefixLength
 				length := token.text.Length() - token.text.TrailingWhitespaces()
 				end := start + int32(length)
@@ -9132,12 +9148,9 @@ func (t *Terminal) dumpItem(i *Item) StatusItem {
 		Index: int(i.Index()),
 		Text:  i.AsString(t.ansi),
 	}
-	if t.resultMerger.pattern != nil {
-		_, _, pos := t.resultMerger.pattern.MatchItem(i, true, t.slab)
-		if pos != nil {
-			sort.Ints(*pos)
-			item.Positions = *pos
-		}
+	if _, pos, _ := t.matchForDisplay(i); pos != nil {
+		sort.Ints(*pos)
+		item.Positions = *pos
 	}
 	return item
 }

@@ -52,12 +52,21 @@ func (cl *ChunkList) lastChunk() *Chunk {
 	return cl.chunks[len(cl.chunks)-1]
 }
 
+// A new tail can start in a chunk still being searched.
+func (c *Chunk) copyTail(n int) *Chunk {
+	tail := &Chunk{count: n}
+	for i := range n {
+		tail.items[i] = c.items[c.count-n+i].uncachedCopy()
+	}
+	return tail
+}
+
 // GetItems returns the first n items from the given chunks
 func GetItems(chunks []*Chunk, n int) []Item {
 	items := make([]Item, 0, n)
 	for _, chunk := range chunks {
 		for i := 0; i < chunk.count && len(items) < n; i++ {
-			items = append(items, chunk.items[i])
+			items = append(items, chunk.items[i].uncachedCopy())
 		}
 		if len(items) >= n {
 			break
@@ -145,13 +154,7 @@ func (cl *ChunkList) Snapshot(tail int) ([]*Chunk, int, bool) {
 		for left, i := tail, len(ret)-1; i >= 0; i-- {
 			chunk := ret[i]
 			if chunk.count > left {
-				newChunk := *chunk
-				newChunk.count = left
-				oldCount := chunk.count
-				for i := 0; i < left; i++ {
-					newChunk.items[i] = chunk.items[oldCount-left+i]
-				}
-				ret[i] = &newChunk
+				ret[i] = chunk.copyTail(left)
 				cl.cache.retire(chunk)
 				break
 			}
@@ -163,12 +166,9 @@ func (cl *ChunkList) Snapshot(tail int) ([]*Chunk, int, bool) {
 	ret := make([]*Chunk, len(cl.chunks))
 	copy(ret, cl.chunks)
 
-	// Duplicate the first and the last chunk
+	// Only the last chunk can grow. Trimming a tail replaces the first
+	// chunk instead of modifying any items in the previous snapshot.
 	if cnt := len(ret); cnt > 0 {
-		if tail > 0 && cnt > 1 {
-			newChunk := *ret[0]
-			ret[0] = &newChunk
-		}
 		newChunk := *ret[cnt-1]
 		ret[cnt-1] = &newChunk
 	}

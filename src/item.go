@@ -21,6 +21,11 @@ type Item struct {
 	colors      *[]ansiOffset // 8
 }
 
+// The matcher may be filling the token and length caches on a shared item.
+func (item *Item) uncachedCopy() Item {
+	return Item{text: item.text.UncachedCopy(), origText: item.origText, colors: item.colors}
+}
+
 // Index returns ordinal index of the Item
 func (item *Item) Index() int32 {
 	return item.text.Index

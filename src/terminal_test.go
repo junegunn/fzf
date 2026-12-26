@@ -13,6 +13,32 @@ import (
 	"github.com/junegunn/fzf/src/util"
 )
 
+func TestDumpItemDuringSearch(t *testing.T) {
+	// The terminal can still be showing --nth 1 while the matcher is
+	// searching --nth 2. The two searches must not share cached tokens.
+	item := newItem("a b")
+	current := buildPatternWith(NewChunkCache(), []rune("a"))
+	current.nth = []Range{{1, 1}}
+	next := buildPatternWith(NewChunkCache(), []rune("b"))
+	next.nth = []Range{{2, 2}}
+	next.revision.bumpMinor()
+	term := Terminal{}
+	term.resultMerger = &Merger{pattern: current}
+	done := make(chan struct{})
+	go func() {
+		next.MatchItem(item, false, nil)
+		close(done)
+	}()
+	status := term.dumpItem(item)
+	<-done
+	if len(status.Positions) != 1 || status.Positions[0] != 0 {
+		t.Errorf("unexpected positions: %v", status.Positions)
+	}
+	if item.transformed == nil || item.transformed.revision != next.revision {
+		t.Error("terminal overwrote the matcher's cached tokens")
+	}
+}
+
 func TestSelectionOrder(t *testing.T) {
 	const count = 4096
 	term := Terminal{multi: count}

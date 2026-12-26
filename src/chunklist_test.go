@@ -114,3 +114,29 @@ func TestChunkListTail(t *testing.T) {
 	snapshot, count, changed = cl.Snapshot(tail)
 	assertCount(tail, true)
 }
+
+func TestCopyItemsDuringSearch(t *testing.T) {
+	// A full middle chunk is shared with the matcher. It can become the
+	// first chunk of a new snapshot while the previous search is running.
+	cl := NewChunkList(NewChunkCache(), nil)
+	cl.chunks = buildChunks(3)
+	chunks, _, _ := cl.Snapshot(3 * chunkSize)
+	item := &chunks[1].items[chunkSize-1]
+	pattern := buildPatternWith(cl.cache, []rune("src"))
+	pattern.nth = []Range{{1, 1}}
+	done := make(chan struct{})
+	go func() {
+		item.TrimLength()
+		pattern.transformInput(item)
+		close(done)
+	}()
+	header := GetItems(chunks, 2*chunkSize)
+	whole, _, _ := cl.Snapshot(2 * chunkSize)
+	partial, _, _ := cl.Snapshot(chunkSize + 1)
+	<-done
+	for _, got := range []*Item{&header[len(header)-1], &whole[0].items[chunkSize-1], &partial[0].items[0]} {
+		if got.Index() != item.Index() || got.AsString(false) != item.AsString(false) {
+			t.Fatal("lost item identity when copying a shared chunk")
+		}
+	}
+}
