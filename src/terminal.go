@@ -254,7 +254,21 @@ type versionedCallback struct {
 
 type runningCmd struct {
 	cmd       *exec.Cmd
+	out       io.Closer
 	tempFiles []string
+}
+
+func (c *runningCmd) kill(exiting bool) {
+	if c.cmd != nil {
+		util.KillCommand(c.cmd)
+		c.cmd = nil
+	}
+	if exiting && c.out != nil {
+		// A descendant may keep the pipe open after the shell exits.
+		c.out.Close()
+		removeFiles(c.tempFiles)
+		*c = runningCmd{}
+	}
 }
 
 // Terminal represents terminal input/output
@@ -422,6 +436,7 @@ type Terminal struct {
 	revision          revision
 	bgVersion         int64
 	runningCmds       *util.ConcurrentSet[*runningCmd]
+	cmdWait           sync.WaitGroup
 	reqBox            *util.EventBox
 	eventBox          *util.EventBox
 	mutex             sync.Mutex
@@ -458,6 +473,7 @@ type Terminal struct {
 	clickFooterLine   int
 	clickFooterColumn int
 	proxyScript       string
+	become            func()
 	setNativeLabel    func(string)
 	paneZoomer        paneZoomer
 	numLinesCache     map[int32]numLinesCacheValue
@@ -6139,11 +6155,13 @@ func (t *Terminal) captureAsync(a action, firstLineOnly bool, callback func(stri
 			t.bgStart.RUnlock()
 			return done
 		}
-		running := runningCmd{cmd, tempFiles}
+		running := runningCmd{cmd, out, tempFiles}
+		t.cmdWait.Add(1)
 		t.runningCmds.Add(&running)
 		t.bgStart.RUnlock()
 
 		output = finishCapture(cmd, out, firstLineOnly)
+		t.cmdWait.Done()
 		removeFiles(tempFiles)
 		t.runningCmds.Remove(&running)
 		return done
@@ -6157,10 +6175,7 @@ func (t *Terminal) cancelBackground(exiting bool) {
 	t.bgVersion++
 	clear(t.bgQueue)
 	t.runningCmds.ForEach(func(cmd *runningCmd) {
-		util.KillCommand(cmd.cmd)
-		if exiting {
-			removeFiles(cmd.tempFiles)
-		}
+		cmd.kill(exiting)
 	})
 }
 
@@ -6820,7 +6835,7 @@ func (t *Terminal) Loop() error {
 			}
 			t.closeTui()
 			code = getCode()
-			if code <= ExitNoMatch && t.history != nil {
+			if (code <= ExitNoMatch || code == ExitBecome) && t.history != nil {
 				t.history.append(string(t.input))
 			}
 			running = false
@@ -7490,18 +7505,16 @@ func (t *Terminal) Loop() error {
 				if valid {
 					// We do not remove temp files in this case
 					command, _ := t.replacePlaceholder(a.a, false, string(t.input), list)
-					t.closeTui()
-					if t.history != nil {
-						t.history.append(string(t.input))
-					}
-
+					env := t.environ()
 					if len(t.proxyScript) > 0 {
-						data := becomeRecords(command, t.environ())
+						data := becomeRecords(command, env)
 						os.WriteFile(t.proxyScript+becomeSuffix, []byte(data), 0600)
-						req(reqBecome)
 					} else {
-						t.executor.Become(t.ttyin, t.environ(), command)
+						// Replace fzf only after the coordinator has stopped
+						// the reader and cleaned up any pending reloads.
+						t.become = func() { t.executor.Become(t.ttyin, env, command) }
 					}
+					req(reqBecome)
 				}
 			case actBell:
 				t.tui.Bell()

@@ -187,18 +187,15 @@ func Run(opts *Options) (int, error) {
 	// Terminal I/O
 	var terminal *Terminal
 	var err error
-	var initialEnv []string
-	initialReload := opts.extractReloadOnStart()
+	currentCommand := &reloadCommand{command: opts.extractReloadOnStart()}
 	if opts.Filter == nil {
 		terminal, err = NewTerminal(opts, eventBox, executor)
 		if err != nil {
 			return ExitError, err
 		}
-		if len(initialReload) > 0 {
-			var temps []string
-			initialReload, temps = terminal.replacePlaceholderInInitialCommand(initialReload)
-			initialEnv = terminal.environ()
-			defer removeFiles(temps)
+		if currentCommand.command != "" {
+			currentCommand.command, currentCommand.tempFiles = terminal.replacePlaceholderInInitialCommand(currentCommand.command)
+			currentCommand.environ = terminal.environ()
 		}
 	}
 
@@ -212,7 +209,7 @@ func Run(opts *Options) (int, error) {
 
 		ingestionStart = time.Now()
 		readyChan := make(chan bool)
-		go reader.ReadSource(opts.Input, opts.WalkerRoot, opts.WalkerOpts, opts.WalkerSkip, initialReload, initialEnv, readyChan)
+		go reader.ReadSource(opts.Input, opts.WalkerRoot, opts.WalkerOpts, opts.WalkerSkip, currentCommand.command, currentCommand.environ, readyChan)
 		<-readyChan
 	}
 
@@ -294,7 +291,7 @@ func Run(opts *Options) (int, error) {
 					}
 					return false
 				}, eventBox, executor, opts.ReadZero, false)
-			reader.ReadSource(opts.Input, opts.WalkerRoot, opts.WalkerOpts, opts.WalkerSkip, initialReload, initialEnv, nil)
+			reader.ReadSource(opts.Input, opts.WalkerRoot, opts.WalkerOpts, opts.WalkerSkip, currentCommand.command, currentCommand.environ, nil)
 		} else {
 			eventBox.Unwatch(EvtReadNew)
 			eventBox.WaitFor(EvtReadFin)
@@ -384,7 +381,7 @@ func Run(opts *Options) (int, error) {
 	reading := true
 	ticks := 0
 	startTick := 0
-	var currentCommand, nextCommand *reloadCommand
+	var nextCommand *reloadCommand
 	eventBox.Watch(EvtReadNew)
 	var snapshot chunkSnapshot
 	query := []rune{}
@@ -433,8 +430,11 @@ func Run(opts *Options) (int, error) {
 		}
 		eventBox.Wait(func(events *util.Events) {
 			if value, quit := (*events)[EvtQuit]; quit {
+				signal := value.(quitSignal)
 				if reading {
-					reader.terminate()
+					// Stop child processes, but don't let an outstanding read
+					// close fd 0 after become has replaced it with the tty.
+					reader.terminate(signal.code != ExitBecome)
 				}
 				// The reader may not get another turn before fzf exits.
 				currentCommand.cleanup()
@@ -442,7 +442,6 @@ func Run(opts *Options) (int, error) {
 				if pending, ok := (*events)[EvtSearchNew].(searchRequest); ok {
 					pending.command.cleanup()
 				}
-				signal := value.(quitSignal)
 				exitCode, err = signal.code, signal.err
 				stop = true
 				return
@@ -563,7 +562,7 @@ func Run(opts *Options) (int, error) {
 					}
 					if command != nil {
 						if reading {
-							reader.terminate()
+							reader.terminate(true)
 							nextCommand.cleanup()
 							nextCommand = command
 						} else {
@@ -651,6 +650,15 @@ func Run(opts *Options) (int, error) {
 				0, coordinatorDelayMax)
 			time.Sleep(dur)
 		}
+	}
+	if exitCode == ExitBecome && terminal.become != nil {
+		// Reap killed children before exec. On macOS, a SIGCHLD during
+		// exec can terminate the replacement shell before it starts.
+		if !util.IsWindows() {
+			reader.cmdWait.Wait()
+			terminal.cmdWait.Wait()
+		}
+		terminal.become()
 	}
 	return exitCode, err
 }

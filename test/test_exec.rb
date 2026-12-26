@@ -276,9 +276,10 @@ class TestExec < TestInteractive
 
   def test_reload_file_cleanup
     Dir.mktmpdir do |dir|
-      tmux.send_keys "seq 3 | TMPDIR=#{dir.shellescape} #{FZF} --sync " \
+      tmux.send_keys ": | TMPDIR=#{dir.shellescape} #{FZF} --sync --bind 'start:reload(test -f {f} && seq 3)' " \
                      "--bind 'r:reload(cat {f})+reload-sync(seq 5),s:reload(cat {f}; sleep 10)'; printf '\\nDONE\\n'", :Enter
       tmux.until { |lines| assert_equal 3, lines.match_count }
+      assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
       tmux.send_keys :r
       tmux.until { |lines| assert_equal 5, lines.match_count }
       assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
@@ -437,6 +438,55 @@ class TestExec < TestInteractive
   def test_become_tty
     tmux.send_keys "sleep 0.5 | #{FZF} --bind 'start:reload:ls' --bind 'load:become:tty'", :Enter
     tmux.until { |lines| assert_includes lines, '/dev/tty' }
+  end
+
+  def test_become_during_reload
+    Dir.mktmpdir do |dir|
+      opts = "--bind 'r:reload(echo $$ > #{tempname}; cat {f}; sleep 10),enter:become(echo became-{})'"
+      tmux.send_keys "seq 3 | TMPDIR=#{dir.shellescape} #{fzf(opts)}", :Enter
+      tmux.until { |lines| assert_equal 3, lines.match_count }
+      tmux.send_keys :r
+      tmux.until { |lines| assert_equal 1, lines.match_count }
+      pid = Integer(File.read(tempname))
+      tmux.send_keys :Enter
+      assert_equal 'became-1', fzf_output
+      assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
+      refute system("kill -0 #{pid} 2>/dev/null")
+    end
+  end
+
+  def test_become_during_initial_reload
+    Dir.mktmpdir do |dir|
+      opts = "--bind 'start:reload(test -f {f} && echo ready; sleep 10),enter:become(echo {})'"
+      tmux.send_keys ": | TMPDIR=#{dir.shellescape} #{fzf(opts)}", :Enter
+      tmux.until { |lines| assert_includes lines, '> ready' }
+      assert_equal 1, Dir.glob(File.join(dir, 'fzf-temp-*')).length
+      tmux.send_keys :Enter
+      assert_equal 'ready', fzf_output
+      assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
+    end
+  end
+
+  def test_become_with_inherited_output_pipes
+    Dir.mktmpdir do |dir|
+      # Keep stdout open in a separate process group after the shell is killed.
+      File.write(tempname, <<~RUBY)
+        Process.setsid
+        File.write(ARGV[0], Process.ppid)
+        200.times do
+          break unless File.exist?(ARGV[0])
+          sleep 0.05
+        end
+      RUBY
+      files = %w[first second transform].map { |name| File.join(dir, name) }
+      first, second, transform = files.map { |file| "ruby #{tempname.shellescape} #{file.shellescape}; :" }
+      tmux.send_keys "seq 3 | #{FZF} --sync --preview '#{first}' --preview2 '#{second}' " \
+                     "--bind 'start:bg-transform(#{transform}),enter:become(echo became-{})'", :Enter
+      wait { assert(files.all? { |file| File.size?(file) }) }
+      tmux.send_keys :Enter
+      tmux.until(timeout: 3) { |lines| assert lines.any_include?('became-1') }
+      files.each { |file| refute system("kill -0 #{Integer(File.read(file))} 2>/dev/null") }
+    end
   end
 
   def test_become_overrides_inherited_label

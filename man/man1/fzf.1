@@ -949,6 +949,10 @@ a temporary file that holds the evaluated list. This is useful when the list
 is large enough to exceed \fBARG_MAX\fR. The items in the file are unquoted.
 Add the \fBr\fR flag (e.g. \fB{+rf}\fR) for an unquoted path.
 
+For \fBreload\fR and \fBreload\-sync\fR, fzf removes the file when the
+command finishes or is canceled. A \fBbecome\fR command replaces fzf
+and is responsible for removing its own temporary files.
+
 e.g.
      \fB# See the sum of all the matched numbers
      # This won't work properly without 'f' flag due to ARG_MAX limit.
@@ -1654,9 +1658,10 @@ fzf exports the following environment variables to its child processes.
 .PP
 In both \fB\-\-preview\fR and \fB\-\-preview2\fR commands, \fBFZF_PREVIEW_*\fR
 describes the command's own window and \fBFZF_PREVIEW2_*\fR is unset.
-In other commands, such as \fBexecute\fR and \fBtransform\fR, \fBFZF_PREVIEW_*\fR
-describes the primary window and \fBFZF_PREVIEW2_*\fR describes the secondary
-window. A hidden window's dimensions and position are unset.
+In other commands, such as \fBexecute\fR and \fBtransform\fR,
+\fBFZF_PREVIEW_*\fR describes the primary window and \fBFZF_PREVIEW2_*\fR
+describes the secondary window. A hidden window's dimensions and position
+are unset.
 
 .PP
 .B FZF_CURRENT_ITEM

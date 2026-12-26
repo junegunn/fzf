@@ -19,6 +19,7 @@ CHANGELOG
 - Fixed missing matches when using `change-nth` during a search or `reload-sync`
 - Fixed `reload` sometimes showing an incomplete list while new input was still arriving
 - Fixed `reload-sync` sometimes keeping the previous header lines after the list changed
+- Fixed `become` leaving a running reload command behind
 - Fixed `--tail` counting sticky header lines against the limit and `--no-sort --filter` ignoring the limit
     - `--sync`, `reload-sync`, and `--filter` now discard old rows while reading the input
 - Fixed two issues in the tcell renderer used in fullscreen mode on Windows

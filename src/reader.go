@@ -29,6 +29,7 @@ type Reader struct {
 	killed   bool
 	termFunc func()
 	command  *string
+	cmdWait  sync.WaitGroup
 	wait     bool
 }
 
@@ -45,6 +46,7 @@ func NewReader(pusher func([]byte) bool, eventBox *util.EventBox, executor *util
 		false,
 		func() { os.Stdin.Close() },
 		nil,
+		sync.WaitGroup{},
 		wait}
 }
 
@@ -88,10 +90,10 @@ func (r *Reader) fin(success bool) {
 	r.eventBox.Set(EvtReadFin, ret)
 }
 
-func (r *Reader) terminate() {
+func (r *Reader) terminate(closeStdin bool) {
 	r.mutex.Lock()
 	r.killed = true
-	if r.termFunc != nil {
+	if r.termFunc != nil && (closeStdin || r.command != nil) {
 		r.termFunc()
 		r.termFunc = nil
 	}
@@ -402,6 +404,8 @@ func (r *Reader) readFromCommand(command string, environ []string, signalReady f
 		util.KillCommand(exec)
 	}
 
+	r.cmdWait.Add(1)
+	defer r.cmdWait.Done()
 	signalReady()
 	r.mutex.Unlock()
 

@@ -200,7 +200,8 @@ func (pane *previewPane) run() {
 			if err != nil {
 				removeFiles(tempFiles)
 			} else {
-				pane.running = runningCmd{cmd, tempFiles}
+				pane.running = runningCmd{cmd, out, tempFiles}
+				t.cmdWait.Add(1)
 			}
 			pane.cmdMutex.Unlock()
 			if err == nil {
@@ -287,14 +288,14 @@ func (pane *previewPane) run() {
 							// Give a command without visible output a chance
 							// to finish, but remain interruptible on exit.
 							if rendered.Get() {
-								pane.killCommand()
+								pane.killCommand(false)
 								break Loop
 							}
 							timer.Stop()
 							canceled = nil
 							grace = time.After(previewCancelWait)
 						case <-grace:
-							pane.killCommand()
+							pane.killCommand(false)
 							break Loop
 						case <-finishChan:
 							break Loop
@@ -306,6 +307,7 @@ func (pane *previewPane) run() {
 
 				<-eofChan  // Goroutine 1 finished
 				cmd.Wait() // NOTE: We should not call Wait before EOF
+				t.cmdWait.Done()
 				pane.finishCommand()
 				finishChan <- true // Tell Goroutine 3 to stop
 				<-reapChan         // Goroutine 2 and 3 finished
@@ -320,14 +322,11 @@ func (pane *previewPane) run() {
 	}
 }
 
-// Cancellation can be asynchronous. Keep the files until cmd.Wait returns.
-func (pane *previewPane) killCommand() {
+// Except on exit, keep the files until cmd.Wait returns.
+func (pane *previewPane) killCommand(exiting bool) {
 	pane.cmdMutex.Lock()
 	defer pane.cmdMutex.Unlock()
-	if pane.running.cmd != nil {
-		util.KillCommand(pane.running.cmd)
-		pane.running.cmd = nil
-	}
+	pane.running.kill(exiting)
 }
 
 func (pane *previewPane) finishCommand() {
@@ -339,11 +338,8 @@ func (pane *previewPane) finishCommand() {
 
 func (pane *previewPane) stop() {
 	if pane.hasPreviewer() {
-		// A child may keep the output pipe open. Clean up synchronously
-		// on exit without waiting for the reader to reach EOF.
 		pane.requests.Set(reqQuit, nil)
-		pane.killCommand()
-		pane.finishCommand()
+		pane.killCommand(true)
 	}
 }
 
