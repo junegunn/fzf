@@ -15,7 +15,7 @@ import (
 /*
 Reader   -> EvtReadFin
 Reader   -> EvtReadNew        -> Matcher  (restart)
-Terminal -> EvtSearchNew:bool -> Matcher  (restart)
+Terminal -> EvtSearchNew      -> Matcher  (restart)
 Matcher  -> EvtSearchProgress -> Terminal (update info)
 Matcher  -> EvtSearchFin      -> Terminal (update list)
 */
@@ -384,8 +384,7 @@ func Run(opts *Options) (int, error) {
 	reading := true
 	ticks := 0
 	startTick := 0
-	var nextCommand *commandSpec
-	var nextEnviron []string
+	var currentCommand, nextCommand *reloadCommand
 	eventBox.Watch(EvtReadNew)
 	var snapshot chunkSnapshot
 	query := []rune{}
@@ -404,7 +403,7 @@ func Run(opts *Options) (int, error) {
 	}
 
 	useSnapshot := false
-	restart := func(command commandSpec, environ []string) {
+	restart := func(command *reloadCommand) {
 		if !useSnapshot {
 			clearExclusions()
 		}
@@ -415,7 +414,8 @@ func Run(opts *Options) (int, error) {
 		itemIndex = 0
 		inputRevision.bumpMajor()
 		readyChan := make(chan bool)
-		go reader.restart(command, environ, readyChan)
+		currentCommand = command
+		go reader.restart(command, readyChan)
 		<-readyChan
 	}
 
@@ -432,25 +432,32 @@ func Run(opts *Options) (int, error) {
 			return query
 		}
 		eventBox.Wait(func(events *util.Events) {
+			if value, quit := (*events)[EvtQuit]; quit {
+				if reading {
+					reader.terminate()
+				}
+				// The reader may not get another turn before fzf exits.
+				currentCommand.cleanup()
+				nextCommand.cleanup()
+				if pending, ok := (*events)[EvtSearchNew].(searchRequest); ok {
+					pending.command.cleanup()
+				}
+				signal := value.(quitSignal)
+				exitCode, err = signal.code, signal.err
+				stop = true
+				return
+			}
 			if _, fin := (*events)[EvtReadFin]; fin {
 				delete(*events, EvtReadNew)
+				currentCommand.cleanup()
+				currentCommand = nil
 			}
 			for evt, value := range *events {
 				switch evt {
-				case EvtQuit:
-					if reading {
-						reader.terminate()
-					}
-					quitSignal := value.(quitSignal)
-					exitCode = quitSignal.code
-					err = quitSignal.err
-					stop = true
-					return
 				case EvtReadNew, EvtReadFin:
 					if evt == EvtReadFin && nextCommand != nil {
-						restart(*nextCommand, nextEnviron)
+						restart(nextCommand)
 						nextCommand = nil
-						nextEnviron = nil
 						break
 					} else {
 						reading = reading && evt == EvtReadNew
@@ -484,8 +491,7 @@ func Run(opts *Options) (int, error) {
 					}
 
 				case EvtSearchNew:
-					var command *commandSpec
-					var environ []string
+					var command *reloadCommand
 					var changed bool
 					headerLinesChanged := false
 					withNthChanged := false
@@ -493,7 +499,6 @@ func Run(opts *Options) (int, error) {
 					case searchRequest:
 						sort = val.sort
 						command = val.command
-						environ = val.environ
 						changed = val.changed
 						bump := false
 						if val.excluded.version != excluded.version && val.revision.compatible(inputRevision) {
@@ -553,16 +558,16 @@ func Run(opts *Options) (int, error) {
 							inputRevision.bumpMinor()
 						}
 						if command != nil {
-							useSnapshot = val.sync
+							useSnapshot = command.sync
 						}
 					}
 					if command != nil {
 						if reading {
 							reader.terminate()
+							nextCommand.cleanup()
 							nextCommand = command
-							nextEnviron = environ
 						} else {
-							restart(*command, environ)
+							restart(command)
 						}
 					}
 					if !changed {

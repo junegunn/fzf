@@ -13,6 +13,39 @@ import (
 	"github.com/junegunn/fzf/src/util"
 )
 
+func TestPendingReload(t *testing.T) {
+	box := util.NewEventBox()
+	file := WriteTemporaryFile([]string{"old"}, "\n")
+	if file == "" {
+		t.Fatal("failed to create temporary file")
+	}
+	defer os.Remove(file)
+	old := &reloadCommand{command: "old", tempFiles: []string{file}}
+	next := &reloadCommand{command: "new", sync: true, environ: []string{"FZF_QUERY=original"}}
+	searchRequest{command: old}.submit(box)
+	searchRequest{command: next}.submit(box)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("superseded reload left a temporary file")
+	}
+	searchRequest{changed: true, headerLines: 2}.submit(box)
+	check := func(want *reloadCommand) {
+		t.Helper()
+		box.Wait(func(events *util.Events) {
+			got := (*events)[EvtSearchNew].(searchRequest)
+			if got.command != want || !got.changed || got.headerLines != 2 {
+				t.Errorf("unexpected coalesced request: %+v", got)
+			}
+			events.Clear()
+		})
+	}
+	check(next)
+	searchRequest{changed: true, headerLines: 1}.submit(box)
+	searchRequest{command: next, headerLines: 2}.submit(box)
+	check(next)
+	searchRequest{changed: true, headerLines: 2}.submit(box)
+	check(nil)
+}
+
 func TestDumpItemDuringSearch(t *testing.T) {
 	// The terminal can still be showing --nth 1 while the matcher is
 	// searching --nth 2. The two searches must not share cached tokens.

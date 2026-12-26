@@ -147,9 +147,17 @@ func (s *resumableState) Set(flag bool) {
 	}
 }
 
-type commandSpec struct {
+type reloadCommand struct {
 	command   string
 	tempFiles []string
+	environ   []string
+	sync      bool
+}
+
+func (c *reloadCommand) cleanup() {
+	if c != nil {
+		removeFiles(c.tempFiles)
+	}
 }
 
 type quitSignal struct {
@@ -813,15 +821,31 @@ func (e *exclusions) add(indices []int32) {
 
 type searchRequest struct {
 	sort        bool
-	sync        bool
 	nth         []Range
 	withNth     *withNthSpec
 	headerLines int32
-	command     *commandSpec
-	environ     []string
+	command     *reloadCommand
 	changed     bool
 	excluded    exclusions
 	revision    revision
+}
+
+func (r searchRequest) submit(box *util.EventBox) {
+	var discarded *reloadCommand
+	box.Update(EvtSearchNew, func(value any) any {
+		// Keep the latest settings, but preserve both a pending search
+		// and a pending reload regardless of which key arrived first.
+		if prev, ok := value.(searchRequest); ok {
+			r.changed = r.changed || prev.changed
+			if r.command == nil {
+				r.command = prev.command
+			} else {
+				discarded = prev.command
+			}
+		}
+		return r
+	})
+	discarded.cleanup()
 }
 
 func toActions(types ...actionType) []*action {
@@ -7074,8 +7098,7 @@ func (t *Terminal) Loop() error {
 	// Keep the latest transformation across key events. A later search
 	// request can replace an earlier one before the coordinator reads it.
 	var withNth *withNthSpec
-	var newCommand *commandSpec
-	var reloadSync bool
+	var newCommand *reloadCommand
 	var denylist []int32
 	searchPending := func() bool {
 		if changed || resumeSearch || newCommand != nil || t.wait.searching {
@@ -7115,8 +7138,9 @@ func (t *Terminal) Loop() error {
 			pane.refresh = noRefresh
 		}
 		resumeSearch = false
+		// An interrupted binding may have skipped submission.
+		newCommand.cleanup()
 		newCommand = nil
-		reloadSync = false
 		denylist = nil
 		beof := false
 
@@ -8650,13 +8674,13 @@ func (t *Terminal) Loop() error {
 				}
 				if valid {
 					command, tempFiles := t.replacePlaceholder(a.a, false, string(t.input), list)
-					newCommand = &commandSpec{command, tempFiles}
-					reloadSync = a.t == actReloadSync
+					newCommand.cleanup()
+					newCommand = &reloadCommand{command: command, tempFiles: tempFiles, sync: a.t == actReloadSync}
 					t.reading = true
-					t.readingSync = reloadSync
+					t.readingSync = newCommand.sync
 
 					if len(t.idNth) > 0 {
-						t.trackSync = reloadSync
+						t.trackSync = newCommand.sync
 					}
 					// Capture tracking key before reload
 					if !t.track.Disabled() && len(t.idNth) > 0 {
@@ -8960,15 +8984,18 @@ func (t *Terminal) Loop() error {
 			t.wait.searching = true
 			t.progress = 0
 		}
-		var reloadRequest *searchRequest
+		var request searchRequest
 		if reload {
 			if len(denylist) > 0 {
 				t.excluded.add(denylist)
 			}
-			reloadRequest = &searchRequest{
-				sort: t.sort, sync: reloadSync, changed: changed,
+			if newCommand != nil {
+				newCommand.environ = t.environ()
+			}
+			request = searchRequest{
+				sort: t.sort, changed: changed,
 				nth: t.nthCurrent, withNth: withNth, headerLines: int32(t.headerLines),
-				command: newCommand, environ: t.environ(),
+				command:  newCommand,
 				excluded: t.excluded, revision: t.resultMerger.Revision(),
 			}
 		}
@@ -8984,7 +9011,8 @@ func (t *Terminal) Loop() error {
 		t.mutex.Unlock() // Must be unlocked before touching reqBox
 
 		if reload {
-			t.eventBox.Set(EvtSearchNew, *reloadRequest)
+			request.submit(t.eventBox)
+			newCommand = nil
 		}
 		for _, event := range events {
 			t.reqBox.Set(event, nil)

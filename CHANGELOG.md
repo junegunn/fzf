@@ -14,7 +14,7 @@ CHANGELOG
 - Added `restore-excluded` to restore all items excluded by `exclude` or `exclude-multi`
     - In Bash 4+ and Fish, press `CTRL-Z` during `CTRL-R` to undo all pending `SHIFT-DELETE` deletions
 - [bash] Disabled history deletion on Bash 3, where `SHIFT-DELETE` could remove the wrong command from the history file
-- Fixed rapid key presses sometimes dropping `change-with-nth`, `change-nth`, or `change-header-lines` before the next search
+- Fixed rapid key presses sometimes dropping `reload`, `reload-sync`, `change-with-nth`, `change-nth`, or `change-header-lines` before the next search
     - `change-with-nth` now removes selections that no longer match even when a previous search finishes late
 - Fixed missing matches when using `change-nth` during a search or `reload-sync`
 - Fixed `reload` sometimes showing an incomplete list while new input was still arriving

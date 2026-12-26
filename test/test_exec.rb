@@ -248,6 +248,49 @@ class TestExec < TestInteractive
     tmux.until { |lines| assert_equal 11, lines.match_count }
   end
 
+  def test_reload_before_query_change
+    tmux.send_keys %(seq 3 | GOMAXPROCS=1 #{FZF} --sync --bind 'r:reload-sync(echo "x-$FZF_QUERY-"; cat {f})'), :Enter
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+    # The search for x can replace the pending request to reload.
+    # Keep the original command environment and file, then filter the new list.
+    tmux.send_keys 'rx'
+    tmux.until do |lines|
+      assert_equal [1, 2], lines.counts.first(2)
+      assert_includes lines, '> x--'
+    end
+  end
+
+  def test_query_change_before_reload
+    tmux.send_keys "seq 10 | GOMAXPROCS=1 #{FZF} --sync --bind 'r:reload-sync(touch #{tempname}; cat #{FIFONAME})'", :Enter
+    tmux.until { |lines| assert_equal 10, lines.match_count }
+    tmux.send_keys '1r'
+    wait { assert_path_exists tempname }
+    # The pending query must filter the old list while the reload is running.
+    tmux.until { |lines| assert_equal [2, 10], lines.counts.first(2) }
+    File.write(FIFONAME, "11\n22\n")
+    tmux.until do |lines|
+      assert_equal [1, 2], lines.counts.first(2)
+      assert_includes lines, '> 11'
+    end
+  end
+
+  def test_reload_file_cleanup
+    Dir.mktmpdir do |dir|
+      tmux.send_keys "seq 3 | TMPDIR=#{dir.shellescape} #{FZF} --sync " \
+                     "--bind 'r:reload(cat {f})+reload-sync(seq 5),s:reload(cat {f}; sleep 10)'; printf '\\nDONE\\n'", :Enter
+      tmux.until { |lines| assert_equal 3, lines.match_count }
+      tmux.send_keys :r
+      tmux.until { |lines| assert_equal 5, lines.match_count }
+      assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
+      tmux.send_keys :s
+      tmux.until { |lines| assert_equal 1, lines.match_count }
+      assert_equal 1, Dir.glob(File.join(dir, 'fzf-temp-*')).length
+      tmux.send_keys 'C-c'
+      tmux.until { |lines| assert_includes lines, 'DONE' }
+      assert_empty Dir.glob(File.join(dir, 'fzf-temp-*'))
+    end
+  end
+
   def test_reload_even_when_theres_no_match
     tmux.send_keys %(: | #{FZF} --bind 'space:reload(seq 10)'), :Enter
     tmux.until { |lines| assert_equal 0, lines.item_count }

@@ -44,6 +44,14 @@ func (b *EventBox) Set(event EventType, value any) {
 	b.mutex.Unlock()
 }
 
+// Update replaces a pending event atomically. The callback runs under the
+// event lock and receives nil when there is no pending value.
+func (b *EventBox) Update(event EventType, update func(any) any) {
+	b.mutex.Lock()
+	b.set(event, update(b.events[event]))
+	b.mutex.Unlock()
+}
+
 // TrySet skips an optional update if the event box is busy.
 func (b *EventBox) TrySet(event EventType, value any) bool {
 	if !b.mutex.TryLock() {
