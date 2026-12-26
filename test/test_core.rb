@@ -2656,6 +2656,31 @@ class TestCore < TestInteractive
     end
   end
 
+  def test_change_nth_during_search
+    # Let the old search finish a chunk after switching to the matching field.
+    tmux.send_keys "seq 65536 | sed 's/$/ zz/' | #{FZF} --sync --threads 1 --nth 1 " \
+                   "--bind 'x:change-query(zz)+bg-transform[echo \"change-nth(2)+wait+change-prompt(DONE)\"]'", :Enter
+    tmux.until { |lines| assert_equal 65_536, lines.match_count }
+    tmux.send_keys :x
+    tmux.until do |lines|
+      assert_equal 'DONEzz', lines.last
+      assert_equal 65_536, lines.match_count
+    end
+  end
+
+  def test_change_nth_during_reload_sync
+    tmux.send_keys "seq 10 | sed 's/$/ zz/' | #{FZF} --sync --nth 1 -q zz " \
+                   "--bind 'r:reload-sync(cat #{FIFONAME})+change-nth(2),x:change-nth(1)'", :Enter
+    tmux.until { |lines| assert_equal [0, 10], lines.counts.first(2) }
+    tmux.send_keys :r
+    tmux.until { |lines| assert_equal 10, lines.match_count }
+    # Both searches use the pre-reload snapshot and the same query.
+    tmux.send_keys :x
+    tmux.until { |lines| assert_equal [0, 10], lines.counts.first(2) }
+    File.write(FIFONAME, "zz after\n")
+    tmux.until { |lines| assert_includes lines, '> zz after' }
+  end
+
   def test_change_with_nth
     input = [
       'foo bar baz',

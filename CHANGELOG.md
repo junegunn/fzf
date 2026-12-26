@@ -16,6 +16,8 @@ CHANGELOG
 - [bash] Disabled history deletion on Bash 3, where `SHIFT-DELETE` could remove the wrong command from the history file
 - Fixed rapid key presses sometimes dropping `change-with-nth`, `change-nth`, or `change-header-lines` before the next search
     - `change-with-nth` now removes selections that no longer match even when a previous search finishes late
+- Fixed missing matches when using `change-nth` during a search or `reload-sync`
+- Fixed `reload` sometimes showing an incomplete list while new input was still arriving
 - Exported the current footer label to child processes as `FZF_FOOTER_LABEL` (#4787)
 - Fixed spaces before an image in the preview window being ignored, e.g. with `chafa --align hcenter` (#4984)
     - The image is moved left if needed, so that it stays inside the preview window

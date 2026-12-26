@@ -106,33 +106,22 @@ func (m *Matcher) Loop() {
 			break
 		}
 
-		cacheCleared := false
-		if request.sort != m.sort || request.revision != m.revision {
-			m.sort = request.sort
-			m.mergerCache = make(map[string]MatchResult)
-			if !request.revision.compatible(m.revision) {
-				m.cache.Clear()
-			}
-			m.revision = request.revision
-			cacheCleared = true
-		}
-
-		// Restart search
 		patternString := request.pattern.AsString()
 		var result MatchResult
 		count := CountItems(request.chunks)
 
-		if !cacheCleared {
-			if count == prevCount {
-				// Look up mergerCache
-				if cached, found := m.mergerCache[patternString]; found && cached.final() == request.final {
-					result = cached
-				}
-			} else {
-				// Invalidate mergerCache
-				prevCount = count
-				m.mergerCache = make(map[string]MatchResult)
+		// During reload-sync the same snapshot can be searched with new fields.
+		if count != prevCount || request.sort != m.sort || request.revision != m.revision || request.pattern.cache != m.cache {
+			prevCount = count
+			m.sort = request.sort
+			m.mergerCache = make(map[string]MatchResult)
+			m.cache = request.pattern.cache
+			if !request.revision.compatible(m.revision) {
+				m.cache.Clear()
 			}
+			m.revision = request.revision
+		} else if cached, found := m.mergerCache[patternString]; found && cached.final() == request.final {
+			result = cached
 		}
 
 		if result.merger == nil {

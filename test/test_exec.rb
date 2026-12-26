@@ -236,6 +236,18 @@ class TestExec < TestInteractive
     tmux.until { |lines| assert_equal '  1/553 (0/2)', lines[-2] }
   end
 
+  def test_reload_grows_to_previous_count
+    tmux.send_keys "seq 10 | #{FZF} --sync --bind 'r:reload(seq 3; cat #{FIFONAME}; cat #{FIFONAME})'", :Enter
+    tmux.until { |lines| assert_equal 10, lines.match_count }
+    tmux.send_keys :r
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+    # Returning to the old count must not reuse the three-item result.
+    File.write(FIFONAME, (4..10).to_a.join("\n") + "\n")
+    tmux.until { |lines| assert_equal 10, lines.match_count }
+    File.write(FIFONAME, "11\n")
+    tmux.until { |lines| assert_equal 11, lines.match_count }
+  end
+
   def test_reload_even_when_theres_no_match
     tmux.send_keys %(: | #{FZF} --bind 'space:reload(seq 10)'), :Enter
     tmux.until { |lines| assert_equal 0, lines.item_count }

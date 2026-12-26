@@ -249,7 +249,7 @@ func Run(opts *Options) (int, error) {
 	headerLines := int32(opts.HeaderLines)
 	headerUpdated := false
 	patternBuilder := func(runes []rune) *Pattern {
-		return BuildPattern(cache, patternCache,
+		return BuildPattern(chunkList.cache, patternCache,
 			opts.Fuzzy, opts.FuzzyAlgo, opts.Extended, opts.Case, opts.Normalize, forward, withPos,
 			opts.Filter == nil, nth, opts.Delimiter, inputRevision, runes, excluded.indices, headerLines)
 	}
@@ -540,7 +540,9 @@ func Run(opts *Options) (int, error) {
 						}
 						if bump {
 							patternCache = make(map[string]*Pattern)
-							cache.Clear()
+							// An old scan can still finish a chunk. Give new patterns
+							// their own cache so late writes cannot hide matches.
+							chunkList.cache = NewChunkCache()
 							inputRevision.bumpMinor()
 						}
 						if command != nil {
