@@ -134,26 +134,18 @@ func (cl *ChunkList) Clear() {
 // ForEachItem iterates all items and applies fn to each one.
 // The done callback runs under the lock to safely update shared state.
 func (cl *ChunkList) ForEachItem(fn func(*Item), done func()) {
-	cl.forEachItem(nil, fn, done)
+	cl.withItems(func(items chunkSnapshot) {
+		items.forEachItem(fn)
+		if done != nil {
+			done()
+		}
+	})
 }
 
 // Keep setup and teardown under the same lock as Push.
-func (cl *ChunkList) forEachItem(before func(), fn func(*Item), done func()) {
+func (cl *ChunkList) withItems(fn func(chunkSnapshot)) {
 	cl.mutex.Lock()
-	if before != nil {
-		before()
-	}
-	for i := range cl.pinned {
-		fn(&cl.pinned[i])
-	}
-	for _, chunk := range cl.chunks {
-		for i := 0; i < chunk.count; i++ {
-			fn(&chunk.items[i])
-		}
-	}
-	if done != nil {
-		done()
-	}
+	fn(cl.chunkSnapshot)
 	cl.mutex.Unlock()
 }
 
@@ -166,6 +158,17 @@ func (cl *ChunkList) Snapshot(tail int) ([]*Chunk, int, bool) {
 type chunkSnapshot struct {
 	chunks []*Chunk
 	pinned []Item // Header lines that have scrolled out of --tail
+}
+
+func (s chunkSnapshot) forEachItem(fn func(*Item)) {
+	for i := range s.pinned {
+		fn(&s.pinned[i])
+	}
+	for _, chunk := range s.chunks {
+		for i := 0; i < chunk.count; i++ {
+			fn(&chunk.items[i])
+		}
+	}
 }
 
 func (s chunkSnapshot) count() int {

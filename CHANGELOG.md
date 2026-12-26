@@ -17,8 +17,10 @@ CHANGELOG
 - Fixed rapid key presses sometimes dropping `reload`, `reload-sync`, `change-with-nth`, `change-nth`, or `change-header-lines` before the next search
     - `change-with-nth` now removes selections that no longer match even when a previous search finishes late
 - Fixed missing matches when using `change-nth` during a search or `reload-sync`
+- Fixed `change-with-nth` updating only part of the displayed list during `reload-sync`
 - Fixed `reload` sometimes showing an incomplete list while new input was still arriving
 - Fixed `reload-sync` sometimes keeping the previous header lines after the list changed
+- Fixed ANSI colors carrying over from the previous input after a reload
 - Fixed `become` leaving a running reload command behind
 - Fixed `--tail` counting sticky header lines against the limit and `--no-sort --filter` ignoring the limit
     - `--sync`, `reload-sync`, and `--filter` now discard old rows while reading the input

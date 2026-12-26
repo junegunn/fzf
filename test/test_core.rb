@@ -2787,6 +2787,26 @@ class TestCore < TestInteractive
     end
   end
 
+  def test_change_with_nth_during_reload_sync
+    # The displayed list includes both a shared chunk and a private copy.
+    tmux.send_keys "seq 2047 | sed 's/$/ zz/' | #{FZF} --sync --no-sort --with-nth 1 -q zz " \
+                   "--bind 'r:change-with-nth(2)+reload-sync(echo zz-first a; cat #{FIFONAME}),x:change-with-nth(1)'", :Enter
+    tmux.until { |lines| assert_equal [0, 2047], lines.counts.first(2) }
+    tmux.send_keys :r
+    tmux.until do |lines|
+      assert_equal 2047, lines.match_count
+      assert_includes lines, '> zz'
+    end
+    tmux.send_keys :x
+    tmux.until { |lines| assert_equal [0, 2047], lines.counts.first(2) }
+    File.write(FIFONAME, "zz-last b\n")
+    tmux.until do |lines|
+      assert_equal [2, 2], lines.counts.first(2)
+      assert_includes lines, '> zz-first'
+      assert_includes lines, '  zz-last'
+    end
+  end
+
   def test_change_with_nth_after_redraw
     # With more than one chunk the first items are updated in place.
     # execute redraws the old list before the new fields are applied.
@@ -3208,6 +3228,22 @@ class TestCore < TestInteractive
     end
     tmux.send_keys :Enter
     assert_equal '6', fzf_output.chomp
+  end
+
+  def test_restore_excluded_during_reload_sync
+    tmux.send_keys "seq 3 | #{FZF} --sync --bind 'x:exclude,r:reload-sync(touch #{tempname}; cat #{FIFONAME}),u:restore-excluded'", :Enter
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+    tmux.send_keys :x
+    tmux.until { |lines| assert_equal 2, lines.match_count }
+    tmux.send_keys :r
+    wait { assert_path_exists tempname }
+    tmux.send_keys :u
+    tmux.until { |lines| assert_equal 3, lines.match_count }
+    tmux.send_keys :x
+    tmux.until { |lines| assert_equal 2, lines.match_count }
+    # The exclusion only applies to the old list.
+    File.write(FIFONAME, "new\n")
+    tmux.until { |lines| assert_includes lines, '> new' }
   end
 
   def test_restore_excluded_while_search_disabled

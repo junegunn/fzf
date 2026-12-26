@@ -408,6 +408,7 @@ func Run(opts *Options) (int, error) {
 		headerUpdated = false
 		startTick = ticks
 		chunkList.Clear()
+		lineAnsiState, prevLineAnsiState = nil, nil
 		itemIndex = 0
 		inputRevision.bumpMajor()
 		readyChan := make(chan bool)
@@ -500,7 +501,12 @@ func Run(opts *Options) (int, error) {
 						command = val.command
 						changed = val.changed
 						bump := false
-						if val.excluded.version != excluded.version && val.revision.compatible(inputRevision) {
+						// Exclusions belong to the list the user is searching.
+						listRevision := inputRevision
+						if useSnapshot {
+							listRevision = snapshotRevision
+						}
+						if val.excluded.version != excluded.version && val.revision.compatible(listRevision) {
 							excluded = val.excluded
 							bump = true
 						}
@@ -522,7 +528,19 @@ func Run(opts *Options) (int, error) {
 						}
 						// Each change creates a new immutable spec, so ordinary
 						// searches can reuse it without transforming the list again.
-						if val.withNth != nil && val.withNth != appliedWithNth {
+						withNthChanged = val.withNth != nil && val.withNth != appliedWithNth
+						previous := snapshotRevision
+						if bump || withNthChanged {
+							patternCache = make(map[string]*Pattern)
+							// An old scan can still finish a chunk. Give new patterns
+							// their own cache so late writes cannot hide matches.
+							chunkList.resetSearch(int(headerLines))
+							inputRevision.bumpMinor()
+							// A search can still use the old input during reload-sync.
+							snapshotRevision.bumpMinor()
+							changed = true
+						}
+						if withNthChanged {
 							appliedWithNth = val.withNth
 							newTransformer := val.withNth.fn
 							// Cancel any in-flight scan and block the terminal from reading
@@ -530,31 +548,35 @@ func Run(opts *Options) (int, error) {
 							// chunk pointers, so the matcher and terminal can race with us.
 							matcher.CancelScan()
 							terminal.PauseRendering()
-							chunkList.forEachItem(func() {
-								// The reader also updates cross-line ANSI state in Push.
+							transform := func(items chunkSnapshot) {
 								lineAnsiState, prevLineAnsiState = nil, nil
-							}, func(item *Item) {
-								text, colors := transformItem(*item.origText, newTransformer, item.Index())
-								item.text.SetText(text)
-								item.colors = colors
-								item.transformed = nil
-							}, func() {
+								items.forEachItem(func(item *Item) {
+									text, colors := transformItem(*item.origText, newTransformer, item.Index())
+									item.text.SetText(text)
+									item.colors = colors
+									item.transformed = nil
+								})
+							}
+							keepSnapshot := useSnapshot || command != nil
+							sameInput := snapshotRevision.compatible(inputRevision)
+							chunkList.withItems(func(input chunkSnapshot) {
+								// During reload-sync the old list is still searchable.
+								// Transform the reader's input last so ANSI can continue.
+								if keepSnapshot && !sameInput {
+									transform(snapshot)
+								}
+								transform(input)
 								nthTransformer = newTransformer
 							})
+							if keepSnapshot && sameInput {
+								// Refresh any partial last chunk copied by the
+								// snapshot before a reload clears the reader.
+								snapshot, _ = chunkList.snapshot(opts.Tail)
+							}
 							// Results from the previous search can still be in flight.
-							previous := inputRevision
 							terminal.beforeWithNth = &previous
 							terminal.ResumeRendering()
 							matcher.ResumeScan()
-							withNthChanged = true
-							bump = true
-						}
-						if bump {
-							patternCache = make(map[string]*Pattern)
-							// An old scan can still finish a chunk. Give new patterns
-							// their own cache so late writes cannot hide matches.
-							chunkList.resetSearch(int(headerLines))
-							inputRevision.bumpMinor()
 						}
 						if command != nil {
 							useSnapshot = command.sync

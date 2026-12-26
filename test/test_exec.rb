@@ -236,6 +236,15 @@ class TestExec < TestInteractive
     tmux.until { |lines| assert_equal '  1/553 (0/2)', lines[-2] }
   end
 
+  def test_reload_resets_ansi_state
+    tmux.send_keys "printf '\\033[41mFIRST\\nSECOND\\n' | #{FZF} --sync --ansi --color=dark --bind 'r:reload-sync(echo NEW; echo PLAIN)'", :Enter
+    tmux.until { |lines| assert_includes lines, '  SECOND' }
+    assert_includes tmux.bg_ranges[-4].map(&:last), 'red'
+    tmux.send_keys :r
+    tmux.until { |lines| assert_includes lines, '  PLAIN' }
+    refute_includes tmux.bg_ranges[-4].map(&:last), 'red'
+  end
+
   def test_reload_grows_to_previous_count
     tmux.send_keys "seq 10 | #{FZF} --sync --bind 'r:reload(seq 3; cat #{FIFONAME}; cat #{FIFONAME})'", :Enter
     tmux.until { |lines| assert_equal 10, lines.match_count }
