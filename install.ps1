@@ -1,4 +1,4 @@
-$version="0.76.0"
+$version="0.77.0"
 
 $fzf_base=Split-Path -Parent $MyInvocation.MyCommand.Definition
 

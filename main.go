@@ -11,7 +11,7 @@ import (
 	"github.com/junegunn/fzf/src/protector"
 )
 
-var version = "0.76"
+var version = "0.77"
 var revision = "devel"
 
 //go:embed shell/key-bindings.bash
