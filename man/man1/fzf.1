@@ -1968,6 +1968,10 @@ asynchronously, the input list is not available unless you use \fI\-\-sync\fR.
 e.g.
      \fB# Move cursor to the last item and select all items
      seq 1000 | fzf \-\-multi \-\-sync \-\-bind start:last+select\-all\fR
+
+     \fB# Preselect items containing 9 and show the full list
+     seq 100 | fzf \-\-multi \-\-sync \-\-bind \\
+         'start:search(9)+wait+select\-all+search()+wait'\fR
 .RE
 
 \fIload\fR
