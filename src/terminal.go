@@ -1453,14 +1453,17 @@ func (t *Terminal) environ() []string {
 	return t.environImpl(nil)
 }
 
-// A nested fzf can inherit geometry for a hidden or missing preview.
-func isPreviewEnv(entry string) bool {
+// A nested fzf must not report its parent's selection or window state
+// when the corresponding variable is omitted from the current environment.
+func isOptionalWindowEnv(entry string) bool {
 	key, _, _ := strings.Cut(entry, "=")
 	if util.IsWindows() {
 		key = strings.ToUpper(key)
 	}
 	switch key {
-	case "FZF_PREVIEW_LABEL", "FZF_PREVIEW_LINES", "FZF_PREVIEW_COLUMNS", "FZF_PREVIEW_TOP", "FZF_PREVIEW_LEFT",
+	case "FZF_CURRENT_ITEM", "FZF_NTH", "FZF_WITH_NTH", "FZF_RAW", "FZF_WRAP",
+		"FZF_CLICK_HEADER_WORD", "FZF_CLICK_HEADER_NTH", "FZF_CLICK_FOOTER_WORD",
+		"FZF_PREVIEW_LABEL", "FZF_PREVIEW_LINES", "FZF_PREVIEW_COLUMNS", "FZF_PREVIEW_TOP", "FZF_PREVIEW_LEFT",
 		"FZF_PREVIEW2_LABEL", "FZF_PREVIEW2_LINES", "FZF_PREVIEW2_COLUMNS", "FZF_PREVIEW2_TOP", "FZF_PREVIEW2_LEFT":
 		return true
 	}
@@ -1470,7 +1473,7 @@ func isPreviewEnv(entry string) bool {
 // Preview commands receive their own geometry under the original names
 // so the same script can be used in either pane.
 func (t *Terminal) environImpl(target *previewPane) []string {
-	env := slices.DeleteFunc(os.Environ(), isPreviewEnv)
+	env := slices.DeleteFunc(os.Environ(), isOptionalWindowEnv)
 	if t.listenAddr != nil && len(t.listenAddr.sock) > 0 {
 		env = append(env, "FZF_SOCK="+t.listenAddr.sock)
 	}

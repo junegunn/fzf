@@ -3132,6 +3132,19 @@ class TestCore < TestInteractive
     end
   end
 
+  def test_env_without_inherited_list_state
+    keys = %w[FZF_CURRENT_ITEM FZF_NTH FZF_WITH_NTH FZF_RAW FZF_WRAP FZF_CLICK_HEADER_WORD FZF_CLICK_HEADER_NTH FZF_CLICK_FOOTER_WORD]
+    inherited = keys.map { |key| "#{key}=outer" }.join(' ')
+    tmux.send_keys "seq 3 | #{inherited} #{FZF} --sync -q 9 --preview 'env | grep ^FZF_ > #{tempname}'", :Enter
+    wait do
+      env = File.exist?(tempname) ? File.readlines(tempname, chomp: true) : []
+      assert_includes env, 'FZF_TOTAL_COUNT=3'
+      assert_empty env.map { |line| line.split('=', 2).first } & keys
+    end
+    tmux.send_keys 'C-u'
+    wait { assert_includes File.readlines(tempname, chomp: true), 'FZF_CURRENT_ITEM=1' }
+  end
+
   def test_env_current_item_size_limit
     preview = %[(echo START; env | grep '^FZF_CURRENT_ITEM='; echo END) > #{tempname}]
     # Large item (> 64 KB) is omitted so it cannot overflow ARG_MAX and break exec

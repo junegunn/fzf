@@ -26,6 +26,7 @@ CHANGELOG
     - Closing fzf from a background action could race with reading keyboard input
     - Actions bound to `resize` received the previous window dimensions
 - Exported the current footer label to child processes as `FZF_FOOTER_LABEL` (#4787)
+- Fixed a nested fzf reporting its parent's `FZF_CURRENT_ITEM` when it had no matches
 - Fixed spaces before an image in the preview window being ignored, e.g. with `chafa --align hcenter` (#4984)
     - The image is moved left if needed, so that it stays inside the preview window
     - To center an image with chafa in a preview window narrower than the terminal, set `--view-size` to the size of the preview window
