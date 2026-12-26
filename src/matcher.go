@@ -1,7 +1,6 @@
 package fzf
 
 import (
-	"fmt"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -12,12 +11,13 @@ import (
 
 // MatchRequest represents a search request
 type MatchRequest struct {
-	chunks   []*Chunk
-	pattern  *Pattern
-	query    string
-	final    bool
-	sort     bool
-	revision revision
+	chunks     []*Chunk
+	pattern    *Pattern
+	query      string
+	final      bool
+	sort       bool
+	revision   revision
+	generation uint64
 }
 
 type MatchResult struct {
@@ -49,13 +49,10 @@ type Matcher struct {
 	mergerCache    map[string]MatchResult
 	revision       revision
 	scanMutex      sync.Mutex
-	cancelScan     *util.AtomicBool
+	generation     atomic.Uint64
 }
 
-const (
-	reqRetry util.EventType = iota
-	reqReset
-)
+const reqMatch util.EventType = 0
 
 // NewMatcher returns a new Matcher
 func NewMatcher(cache *ChunkCache, patternBuilder func([]rune) *Pattern,
@@ -75,8 +72,7 @@ func NewMatcher(cache *ChunkCache, patternBuilder func([]rune) *Pattern,
 		slab:           make([]*util.Slab, partitions),
 		sortBuf:        make([][]Result, partitions),
 		mergerCache:    make(map[string]MatchResult),
-		revision:       revision,
-		cancelScan:     util.NewAtomicBool(false)}
+		revision:       revision}
 }
 
 // Loop puts Matcher in action
@@ -88,17 +84,9 @@ func (m *Matcher) Loop() {
 
 		stop := false
 		m.reqBox.Wait(func(events *util.Events) {
-			for t, val := range *events {
-				if t == reqQuit {
-					stop = true
-					return
-				}
-				switch val := val.(type) {
-				case MatchRequest:
-					request = val
-				default:
-					panic(fmt.Sprintf("Unexpected type: %T", val))
-				}
+			_, stop = (*events)[reqQuit]
+			if !stop {
+				request = (*events)[reqMatch].(MatchRequest)
 			}
 			events.Clear()
 		})
@@ -135,7 +123,7 @@ func (m *Matcher) Loop() {
 			}
 		}
 
-		if !result.cancelled {
+		if !result.cancelled && request.generation == m.generation.Load() {
 			if result.cacheable() {
 				m.mergerCache[patternString] = result
 			}
@@ -152,6 +140,9 @@ type partialResult struct {
 }
 
 func (m *Matcher) scan(request MatchRequest) MatchResult {
+	if request.generation != m.generation.Load() {
+		return MatchResult{cancelled: true}
+	}
 	startedAt := time.Now()
 
 	numChunks := len(request.chunks)
@@ -218,7 +209,7 @@ func (m *Matcher) scan(request MatchRequest) MatchResult {
 			break
 		}
 
-		if m.cancelScan.Get() || m.reqBox.Peek(reqReset) {
+		if request.generation != m.generation.Load() {
 			return MatchResult{cancelled: wait()}
 		}
 
@@ -240,15 +231,15 @@ func (m *Matcher) scan(request MatchRequest) MatchResult {
 func (m *Matcher) Reset(chunks []*Chunk, patternRunes []rune, cancel bool, final bool, sort bool, revision revision) {
 	pattern := m.patternBuilder(patternRunes)
 
-	var event util.EventType
+	// Reader updates and user searches replace each other in arrival order.
+	// A reader update must preserve any pending cancellation without itself
+	// interrupting a scan every time more input arrives.
 	if cancel {
-		event = reqReset
-	} else {
-		event = reqRetry
+		m.generation.Add(1)
 	}
-	m.reqBox.Set(event, MatchRequest{
+	m.reqBox.Set(reqMatch, MatchRequest{
 		chunks: chunks, pattern: pattern, query: string(patternRunes),
-		final: final, sort: sort, revision: revision,
+		final: final, sort: sort, revision: revision, generation: m.generation.Load(),
 	})
 }
 
@@ -256,9 +247,8 @@ func (m *Matcher) Reset(chunks []*Chunk, patternRunes []rune, cancel bool, final
 // and prevents new scans from starting until ResumeScan is called.
 // This is used to safely mutate shared items (e.g., during with-nth changes).
 func (m *Matcher) CancelScan() {
-	m.cancelScan.Set(true)
+	m.generation.Add(1)
 	m.scanMutex.Lock()
-	m.cancelScan.Set(false)
 }
 
 // ResumeScan allows scans to proceed again after CancelScan.
