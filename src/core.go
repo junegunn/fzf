@@ -417,18 +417,22 @@ func Run(opts *Options) (int, error) {
 		<-readyChan
 	}
 
+	resetMatcher := func(cancel bool) {
+		paused, input := terminal.Input()
+		if !paused {
+			query = input
+		}
+		matcher.reset(MatchRequest{
+			chunks: searchChunks(snapshot), headerLines: headerLines,
+			final: !reading, sort: sort, revision: snapshotRevision,
+		}, query, cancel)
+	}
+
 	exitCode := ExitOk
 	stop := false
 	for {
 		delay := true
 		ticks++
-		input := func() []rune {
-			paused, input := terminal.Input()
-			if !paused {
-				query = input
-			}
-			return query
-		}
 		eventBox.Wait(func(events *util.Events) {
 			if value, quit := (*events)[EvtQuit]; quit {
 				signal := value.(quitSignal)
@@ -487,7 +491,7 @@ func Run(opts *Options) (int, error) {
 						determine(!reading)
 					}
 					if !useSnapshot || evt == EvtReadFin {
-						matcher.Reset(searchChunks(snapshot), input(), false, !reading, sort, snapshotRevision)
+						resetMatcher(false)
 					}
 
 				case EvtSearchNew:
@@ -619,7 +623,7 @@ func Run(opts *Options) (int, error) {
 					if (headerLinesChanged || withNthChanged) && headerLines > 0 {
 						terminal.UpdateHeader(snapshot.header(int(headerLines)))
 					}
-					matcher.Reset(searchChunks(snapshot), input(), true, !reading, sort, snapshotRevision)
+					resetMatcher(true)
 					delay = false
 
 				case EvtSearchProgress:

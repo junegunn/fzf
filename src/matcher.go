@@ -11,20 +11,22 @@ import (
 
 // MatchRequest represents a search request
 type MatchRequest struct {
-	chunks     []*Chunk
-	pattern    *Pattern
-	query      string
-	final      bool
-	sort       bool
-	revision   revision
-	generation uint64
+	chunks      []*Chunk
+	pattern     *Pattern
+	query       string
+	headerLines int32
+	final       bool
+	sort        bool
+	revision    revision
+	generation  uint64
 }
 
 type MatchResult struct {
-	merger     *Merger
-	passMerger *Merger
-	cancelled  bool
-	query      string
+	merger      *Merger
+	passMerger  *Merger
+	cancelled   bool
+	query       string
+	headerLines int32
 }
 
 func (mr MatchResult) cacheable() bool {
@@ -129,6 +131,7 @@ func (m *Matcher) Loop() {
 			}
 			// Different inputs can share a normalized pattern and cached result.
 			result.query = request.query
+			result.headerLines = request.headerLines
 			m.eventBox.Set(EvtSearchFin, result)
 		}
 	}
@@ -235,7 +238,12 @@ func (m *Matcher) reportProgress(startedAt time.Time, count, total int) {
 
 // Reset is called to interrupt/signal the ongoing search
 func (m *Matcher) Reset(chunks []*Chunk, patternRunes []rune, cancel bool, final bool, sort bool, revision revision) {
-	pattern := m.patternBuilder(patternRunes)
+	m.reset(MatchRequest{chunks: chunks, final: final, sort: sort, revision: revision}, patternRunes, cancel)
+}
+
+func (m *Matcher) reset(request MatchRequest, patternRunes []rune, cancel bool) {
+	request.pattern = m.patternBuilder(patternRunes)
+	request.query = string(patternRunes)
 
 	// Reader updates and user searches replace each other in arrival order.
 	// A reader update must preserve any pending cancellation without itself
@@ -243,10 +251,8 @@ func (m *Matcher) Reset(chunks []*Chunk, patternRunes []rune, cancel bool, final
 	if cancel {
 		m.generation.Add(1)
 	}
-	m.reqBox.Set(reqMatch, MatchRequest{
-		chunks: chunks, pattern: pattern, query: string(patternRunes),
-		final: final, sort: sort, revision: revision, generation: m.generation.Load(),
-	})
+	request.generation = m.generation.Load()
+	m.reqBox.Set(reqMatch, request)
 }
 
 // CancelScan cancels any in-flight scan, waits for it to finish,

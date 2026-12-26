@@ -2162,7 +2162,9 @@ func (t *Terminal) UpdateList(result MatchResult) {
 			prevIndex = merger.First().item.Index()
 		}
 	}
-	if t.targetIndex != minItem.Index() {
+	// A result from before change-header-lines can still be in flight.
+	// Keep the target until the new header is excluded from the list.
+	if t.targetIndex != minItem.Index() && int(result.headerLines) == t.headerLines {
 		prevIndex = t.targetIndex
 		t.targetIndex = minItem.Index()
 	}

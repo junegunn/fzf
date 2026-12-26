@@ -43,11 +43,11 @@ func TestMatcherKeepsLatestRequest(t *testing.T) {
 		// Simulate a reader update and a user search arriving in either
 		// order while the matcher is busy with a previous scan.
 		matcher.Reset(nil, []rune("old"), !cancelLast, false, false, revision{})
-		matcher.Reset(nil, []rune("new"), cancelLast, true, false, revision{minor: 1})
+		matcher.reset(MatchRequest{final: true, headerLines: 1, revision: revision{minor: 1}}, []rune("new"), cancelLast)
 		go matcher.Loop()
 		events.Wait(func(events *util.Events) {
 			result := (*events)[EvtSearchFin].(MatchResult)
-			if result.query != "new" || !result.final() || result.merger.revision.minor != 1 {
+			if result.query != "new" || result.headerLines != 1 || !result.final() || result.merger.revision.minor != 1 {
 				t.Errorf("cancelLast=%t: got an outdated search for %q", cancelLast, result.query)
 			}
 		})

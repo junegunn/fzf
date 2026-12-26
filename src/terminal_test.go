@@ -13,6 +13,23 @@ import (
 	"github.com/junegunn/fzf/src/util"
 )
 
+func TestHeaderChangeKeepsTargetAcrossOlderResult(t *testing.T) {
+	chunks := buildChunks(1)
+	term := Terminal{
+		reqBox: util.NewEventBox(), track: trackDisabled,
+		headerLines: 1, targetIndex: 1,
+	}
+	// The excluded first row is restored just before it becomes a header.
+	// The second item should stay focused after the header change.
+	for _, n := range []int32{0, 1} {
+		merger := PassMerger(&chunks, false, revision{}, n)
+		term.UpdateList(MatchResult{merger: merger, passMerger: merger, headerLines: n})
+	}
+	if term.currentIndex() != 1 || term.targetIndex != minItem.Index() {
+		t.Fatalf("current index %d, pending target %d", term.currentIndex(), term.targetIndex)
+	}
+}
+
 func TestPendingReload(t *testing.T) {
 	box := util.NewEventBox()
 	file := WriteTemporaryFile([]string{"old"}, "\n")
