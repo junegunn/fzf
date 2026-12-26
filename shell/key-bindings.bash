@@ -95,45 +95,58 @@ __fzf_history_fzf() {
   FZF_DEFAULT_OPTS_FILE='' $(__fzfcmd) --query "${READLINE_LINE-}"
 }
 
-__fzf_history__() {
-  local output script last_hist=0 file deletefile= binds=
-  if [[ $(HISTTIMEFORMAT='' builtin history 1) =~ ^[[:space:]]*([0-9]+) ]]; then
-    last_hist=${BASH_REMATCH[1]}
-  fi
+# Send the numbered listing on stdin and the unnumbered one on fd 3.
+# Run both fc commands in pipelines so bind -x includes the newest entry
+# in both. POSIX mode omits Bash's space or asterisk before the command.
+__fzf_history_entries() (
+  set +o posix
+  builtin fc -lnr -2147483648 2> /dev/null | {
+    builtin fc -lr -2147483648 2> /dev/null | "$@"
+  } 3<&0
+)
 
-  if ((BASH_VERSINFO[0] < 4)); then
-    # The Readline macro runs in a subshell, where fc omits the newest
-    # entry and history -d cannot update the parent shell's history.
-    last_hist=$((last_hist - 1))
-  elif ((last_hist > 0)) && deletefile=$(mktemp); then
+__fzf_history__() {
+  local output script file deletefile= binds=
+  # The Bash 3 Readline macro runs in a subshell, where history -d
+  # cannot update the parent shell's history.
+  if ((BASH_VERSINFO[0] >= 4)) && deletefile=$(mktemp); then
     builtin printf -v file %q "$deletefile"
     builtin printf -v binds ' --bind=%q' \
       "shift-delete:execute-silent(cat {+f1} >> $file)+exclude-multi" \
       "ctrl-z:transform(true > $file && echo restore-excluded)"
   fi
 
+  # Compare fc with and without line numbers. Only the first line of each
+  # entry differs, even if a continuation starts with a number and a tab.
+  # Use the actual history number for deletion and indent continuations
+  # so their leading digits survive removal of the number on selection.
   if command -v perl > /dev/null; then
-    script='BEGIN { getc; $/ = "\n\t"; $HISTCOUNT = $ENV{last_hist} + 1 } s/^[ *]//; s/\n\z//; s/\n/\n\t/gm; print $HISTCOUNT - $. . "\t$_" if !$seen{$_}++'
+    script='
+      open PLAIN, "<&3" or die $!;
+      sub emit { print "$n\t$cmd\0" if $n && !$seen{$cmd}++ }
+      while (<STDIN>) {
+        my $raw = <PLAIN>;
+        last unless defined $raw;
+        if ($_ eq $raw) { chomp; $cmd .= "\n\t$_"; next }
+        emit();
+        ($n, $cmd) = /^([0-9]+)\t[ *](.*)/;
+      }
+      emit()'
     output=$(
       set +o pipefail
-      builtin fc -lnr -2147483648 |
-        last_hist=$last_hist command perl -n -l0 -e "$script" |
-        __fzf_history_fzf "$binds"
+      __fzf_history_entries command perl -e "$script" | __fzf_history_fzf "$binds"
     )
     [[ -z $output ]] || output=$(command perl -pe 's/^\d*\t//' <<< "$output")
   else # awk - fallback for POSIX systems
-    # Prefix continuation lines with a tab, as in the Perl path, so their
-    # leading digits cannot be mistaken for history numbers on output.
-    script='function P(b) { ++n; sub(/^[ *]/, "", b); if (!seen[b]++) { printf "%d\t%s%c", '$((last_hist + 1))' - n, b, 0 } }
-    NR==1 { b = substr($0, 2); next }
-    /^\t/ { P(b); b = substr($0, 2); next }
-    { b = b RS "\t" $0 }
-    END { if (NR) P(b) }'
+    script='
+      function emit() { if (n && !seen[cmd]++) printf "%s\t%s%c", n, cmd, 0 }
+      (getline raw < "/dev/fd/3") <= 0 { exit }
+      raw == $0 { cmd = cmd "\n\t" $0; next }
+      { emit(); n = $1; sub(/^[0-9]+\t[ *]/, ""); cmd = $0 }
+      END { emit() }'
     output=$(
       set +o pipefail
-      builtin fc -lnr -2147483648 2> /dev/null | # ( $'\t '<lines>$'\n' )* ; <lines> ::= [^\n]* ( $'\n'<lines> )*
-        __fzf_exec_awk "$script" |               # ( <counter>$'\t'<lines>$'\000' )*
-        __fzf_history_fzf "$binds"
+      __fzf_history_entries __fzf_exec_awk "$script" | __fzf_history_fzf "$binds"
     )
     [[ -z $output ]] || output=$(__fzf_exec_awk '{ sub(/^[0-9]*\t/, ""); print }' <<< "$output")
   fi

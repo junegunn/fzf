@@ -965,6 +965,40 @@ class TestBash < TestBase
     tmux.until { |lines| assert_match(/echo "pick-second\s+12\s+third"\s+echo pick-first/, lines.join(' ')) }
   end
 
+  %w[perl awk].each do |parser|
+    define_method(:"test_ctrl_r_delete_after_multiline_#{parser}") do
+      skip('history deletion requires Bash 4+') if `bash --version`[/(?<= version )\d+/].to_i < 4
+
+      tmux.send_keys 'command() { [[ "$*" != "-v perl" ]] && builtin command "$@"; }', :Enter if parser == 'awk'
+      tmux.send_keys "HISTFILE=#{tempname.shellescape}; shopt -s histappend; history -c", :Enter
+      tmux.send_keys 'echo keep-me', :Enter, 'echo delete-me', :Enter
+      # Both continuation lines look like the start of an entry in fc output.
+      tmux.send_keys %q(history -s $'echo "first-line\n\tindented\n2\t trailing"'), :Enter
+      tmux.send_keys 'echo keep-new', :Enter
+      tmux.prepare
+      tmux.send_keys 'C-r'
+      tmux.until { |lines| assert_operator lines.match_count, :>, 0 }
+      tmux.send_keys 'first-line indented trailing'
+      tmux.until { |lines| assert_equal 1, lines.match_count }
+      tmux.send_keys 'C-u', 'delete-me'
+      tmux.until { |lines| assert_match(/\b2\s+echo delete-me$/, lines[-3]) }
+      tmux.send_keys 'S-Delete', :Escape
+      tmux.prepare
+      assert_equal ['echo keep-me', 'echo keep-new'], File.readlines(tempname, chomp: true).grep(/^echo (keep|delete)/)
+    end
+  end
+
+  def test_ctrl_r_posix
+    tmux.send_keys 'set -o posix', :Enter, 'echo posix-history', :Enter, ':', :Enter
+    tmux.prepare
+    tmux.send_keys 'C-r'
+    tmux.until { |lines| assert_operator lines.match_count, :>, 0 }
+    tmux.send_keys 'posix-history'
+    tmux.until { |lines| assert_equal 1, lines.match_count }
+    tmux.send_keys :Enter
+    tmux.until { |lines| assert_equal 'echo posix-history', lines.last }
+  end
+
   def test_ctrl_r_history_file
     # On macOS, /bin/bash exercises the legacy Readline macro even if a
     # newer Bash is first on PATH.
