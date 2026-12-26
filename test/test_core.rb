@@ -369,6 +369,14 @@ class TestCore < TestInteractive
     test.call('@', '@')
   end
 
+  def test_expect_resize
+    assert tmux.resize(width: 80)
+    tmux.send_keys "seq 5 | #{fzf('--expect=resize')}", :Enter
+    tmux.until { |lines| assert_equal 5, lines.match_count }
+    assert tmux.resize(width: 90)
+    assert_equal %w[resize 1], fzf_output_lines
+  end
+
   def test_expect_with_bound_actions
     tmux.send_keys "seq 1 100 | #{fzf('--query 1 --print-query --expect z --bind z:up+up')}", :Enter
     tmux.until { |lines| assert_equal 20, lines.match_count }

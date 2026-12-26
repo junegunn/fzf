@@ -1377,11 +1377,8 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
 		}
 	}
 
-	var resizeActions []*action
-	resizeActions, t.hasResizeActions = t.keymap[tui.Resize.AsEvent()]
-	if t.tui.ShouldEmitResizeEvent() {
-		t.keymap[tui.Resize.AsEvent()] = append(toActions(actClearScreen), resizeActions...)
-	}
+	resize := tui.Resize.AsEvent()
+	t.hasResizeActions = len(t.keymap[resize]) > 0 || t.expect[resize] != ""
 	_, t.hasStartActions = t.keymap[tui.Start.AsEvent()]
 	_, t.hasResultActions = t.keymap[tui.Result.AsEvent()]
 	if _, prs := t.keymap[tui.ResultFinal.AsEvent()]; prs {
@@ -7138,13 +7135,19 @@ func (t *Terminal) Loop() error {
 		callbacks := []versionedCallback{}
 		select {
 		case event = <-t.keyChan:
-			// Leave cleanup to the render loop even if wait, tracking or
-			// jump mode would otherwise swallow the event.
-			if event.Type == tui.Fatal {
+			needBarrier = true
+			switch event.Type {
+			case tui.Fatal:
+				// Leave cleanup to the render loop even if wait, tracking
+				// or jump mode would otherwise swallow the event.
 				t.reqBox.Set(reqFatal, nil)
 				return nil
+			case tui.Resize:
+				// Like SIGWINCH, let the render loop update the layout
+				// before dispatching resize bindings.
+				t.reqBox.Set(reqResize, nil)
+				continue
 			}
-			needBarrier = true
 		case event = <-t.timerChan:
 		case event = <-t.eventChan:
 			// Drain channel to process all queued events at once without rendering
@@ -7422,12 +7425,10 @@ func (t *Terminal) Loop() error {
 					callback(a.a)
 				}
 			}
-			// Actions that run even while wait/track-blocked: bg-transform
-			// callbacks and their parsed actions (results of processes
-			// started before the block), tcell's resize redraw, and bracketed
-			// paste bookkeeping (a lost paste-end would suppress later searches).
+			// During wait or tracking, finish earlier bg-transform callbacks
+			// and their actions. Keep handling bracketed paste events too,
+			// since a lost paste-end would suppress later searches.
 			passthrough := inBgCallback || a.t == actAsync ||
-				event.Type == tui.Resize && a.t == actClearScreen ||
 				a.t == actBracketedPasteBegin || a.t == actBracketedPasteEnd
 			// Tracking also allows actions that disable it. If both blocks
 			// are active, abort/cancel releases only 'wait'.

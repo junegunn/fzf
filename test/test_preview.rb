@@ -126,6 +126,23 @@ class TestPreview < TestInteractive
     check_border.call
   end
 
+  def test_preview2_resize_binding
+    assert tmux.resize(width: 80, height: 24)
+    tmux.send_keys "seq 5 | #{FZF} --preview 'echo A-$FZF_PREVIEW_COLUMNS' --preview2 'echo B-$FZF_PREVIEW_COLUMNS' " \
+                   "--preview-window 'right,50%,<35(down,50%)' --preview2-window 30% " \
+                   "--bind 'resize:refresh-preview+refresh-preview2+transform-prompt(echo $FZF_COLUMNS/$FZF_PREVIEW_COLUMNS/$FZF_PREVIEW2_COLUMNS)'", :Enter
+    tmux.until do |lines|
+      assert_includes lines[1], 'A-36'
+      assert_includes lines[18], 'B-36'
+    end
+    assert tmux.resize(width: 60)
+    tmux.until do |lines|
+      assert_includes lines[13], 'A-38'
+      assert_includes lines[13], 'B-14'
+      assert lines.any_include?('60/38/14')
+    end
+  end
+
   def test_preview2_resize_during_execute
     assert tmux.resize(width: 80, height: 5)
     tmux.send_keys "seq 5 | #{FZF} --sync --preview 'echo FIRST-{}' --preview2 'echo SECOND-{}' " \
