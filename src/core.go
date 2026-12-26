@@ -203,13 +203,12 @@ func Run(opts *Options) (int, error) {
 	}
 
 	// Reader
-	streamingFilter := opts.Filter != nil && !sort && !opts.Tac && !opts.Sync && opts.Bench == 0
+	streamingFilter := opts.Filter != nil && !sort && !opts.Tac && !opts.Sync && opts.Tail == 0 && opts.Bench == 0
 	var reader *Reader
 	var ingestionStart time.Time
 	if !streamingFilter {
-		reader = NewReader(func(data []byte) bool {
-			return chunkList.Push(data)
-		}, eventBox, executor, opts.ReadZero, opts.Filter == nil)
+		chunkList.tail, chunkList.headerLines = opts.Tail, opts.HeaderLines
+		reader = NewReader(chunkList.Push, eventBox, executor, opts.ReadZero, opts.Filter == nil)
 
 		ingestionStart = time.Now()
 		readyChan := make(chan bool)
@@ -248,10 +247,20 @@ func Run(opts *Options) (int, error) {
 	}
 	headerLines := int32(opts.HeaderLines)
 	headerUpdated := false
+	searchChunks := func(snapshot chunkSnapshot) []*Chunk {
+		if opts.Tail > 0 {
+			return snapshot.body(int(headerLines))
+		}
+		return snapshot.chunks
+	}
 	patternBuilder := func(runes []rune) *Pattern {
+		startIndex := headerLines
+		if opts.Tail > 0 {
+			startIndex = 0 // searchChunks already removed the header
+		}
 		return BuildPattern(chunkList.cache, patternCache,
 			opts.Fuzzy, opts.FuzzyAlgo, opts.Extended, opts.Case, opts.Normalize, forward, withPos,
-			opts.Filter == nil, nth, opts.Delimiter, inputRevision, runes, excluded.indices, headerLines)
+			opts.Filter == nil, nth, opts.Delimiter, inputRevision, runes, excluded.indices, startIndex)
 	}
 	matcher := NewMatcher(cache, patternBuilder, sort, opts.Tac, eventBox, inputRevision, opts.Threads)
 
@@ -291,8 +300,8 @@ func Run(opts *Options) (int, error) {
 			eventBox.WaitFor(EvtReadFin)
 			ingestionTime := time.Since(ingestionStart)
 
-			// NOTE: Streaming filter is inherently not compatible with --tail
-			snapshot, _, _ := chunkList.Snapshot(opts.Tail)
+			list, _ := chunkList.snapshot(opts.Tail)
+			snapshot := searchChunks(list)
 
 			if opts.Bench > 0 {
 				// Benchmark mode: repeat scan for the given duration
@@ -378,11 +387,11 @@ func Run(opts *Options) (int, error) {
 	var nextCommand *commandSpec
 	var nextEnviron []string
 	eventBox.Watch(EvtReadNew)
-	total := 0
+	var snapshot chunkSnapshot
 	query := []rune{}
 	determine := func(final bool) {
 		if heightUnknown {
-			items := max(0, total-int(headerLines))
+			items := max(0, snapshot.count()-int(headerLines))
 			if items >= maxFit || final {
 				deferred = false
 				heightUnknown = false
@@ -395,8 +404,6 @@ func Run(opts *Options) (int, error) {
 	}
 
 	useSnapshot := false
-	var snapshot []*Chunk
-	var count int
 	restart := func(command commandSpec, environ []string) {
 		if !useSnapshot {
 			clearExclusions()
@@ -457,23 +464,23 @@ func Run(opts *Options) (int, error) {
 							query = []rune{}
 						}
 						var changed bool
-						snapshot, count, changed = chunkList.Snapshot(opts.Tail)
+						snapshot, changed = chunkList.snapshot(opts.Tail)
 						if changed {
 							inputRevision.bumpMinor()
 						}
 						snapshotRevision = inputRevision
 					}
-					total = count
+					total := snapshot.count()
 					terminal.UpdateCount(max(0, total-int(headerLines)), !reading, value.(*string))
-					if headerLines > 0 && !headerUpdated {
-						terminal.UpdateHeader(GetItems(snapshot, int(headerLines)))
+					if !useSnapshot && headerLines > 0 && !headerUpdated {
+						terminal.UpdateHeader(snapshot.header(int(headerLines)))
 						headerUpdated = total >= int(headerLines)
 					}
 					if heightUnknown && !deferred {
 						determine(!reading)
 					}
 					if !useSnapshot || evt == EvtReadFin {
-						matcher.Reset(snapshot, input(), false, !reading, sort, snapshotRevision)
+						matcher.Reset(searchChunks(snapshot), input(), false, !reading, sort, snapshotRevision)
 					}
 
 				case EvtSearchNew:
@@ -542,7 +549,7 @@ func Run(opts *Options) (int, error) {
 							patternCache = make(map[string]*Pattern)
 							// An old scan can still finish a chunk. Give new patterns
 							// their own cache so late writes cannot hide matches.
-							chunkList.cache = NewChunkCache()
+							chunkList.resetSearch(int(headerLines))
 							inputRevision.bumpMinor()
 						}
 						if command != nil {
@@ -562,13 +569,13 @@ func Run(opts *Options) (int, error) {
 						break
 					}
 					if !useSnapshot {
-						newSnapshot, newCount, changed := chunkList.Snapshot(opts.Tail)
+						newSnapshot, changed := chunkList.snapshot(opts.Tail)
 						if changed {
 							inputRevision.bumpMinor()
 						}
 						// We want to avoid showing empty list when reload is triggered
 						// and the query string is changed at the same time i.e. command != nil && changed
-						if command == nil || newCount > 0 {
+						if command == nil || newSnapshot.count() > 0 {
 							// Keep the paused query across minor changes such as exclusions.
 							// Only a reload replaces the input.
 							if !snapshotRevision.compatible(inputRevision) {
@@ -579,12 +586,14 @@ func Run(opts *Options) (int, error) {
 						}
 					}
 					if headerLinesChanged {
-						terminal.UpdateCount(max(0, total-int(headerLines)), !reading, nil)
+						// During reload-sync we're still showing the previous input.
+						snapshot.trimHeader(int(headerLines))
+						terminal.UpdateCount(max(0, snapshot.count()-int(headerLines)), !reading, nil)
 					}
 					if (headerLinesChanged || withNthChanged) && headerLines > 0 {
-						terminal.UpdateHeader(GetItems(snapshot, int(headerLines)))
+						terminal.UpdateHeader(snapshot.header(int(headerLines)))
 					}
-					matcher.Reset(snapshot, input(), true, !reading, sort, snapshotRevision)
+					matcher.Reset(searchChunks(snapshot), input(), true, !reading, sort, snapshotRevision)
 					delay = false
 
 				case EvtSearchProgress:

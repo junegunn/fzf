@@ -617,6 +617,60 @@ class TestCore < TestInteractive
     assert_equal '50', fzf_output
   end
 
+  def test_header_lines_with_tail
+    tmux.send_keys "seq 30 | #{FZF} --sync --no-sort --tail 10 --header-lines 2 " \
+                   "--bind 'x:exclude,r:restore-excluded,h:change-header-lines(3),l:reload-sync(seq 101 110; sleep 0.2; seq 111 120)'", :Enter
+    tmux.until do |lines|
+      assert_equal [10, 10], lines.counts.first(2)
+      assert_equal ['> 21', '  2', '  1'], lines[-5, 3]
+    end
+    tmux.send_keys :x
+    tmux.until do |lines|
+      assert_equal [9, 10], lines.counts.first(2)
+      assert_equal '> 22', lines[-5]
+    end
+    tmux.send_keys :r, '2'
+    tmux.until do |lines|
+      assert_equal [9, 10], lines.counts.first(2)
+      assert_equal '> 21', lines[-5]
+    end
+    # The next available input row becomes the third header.
+    tmux.send_keys :h
+    tmux.until do |lines|
+      assert_equal [8, 9], lines.counts.first(2)
+      assert_equal ['> 22', '  21', '  2', '  1'], lines[-6, 4]
+    end
+    tmux.send_keys 'C-u', :l
+    tmux.until do |lines|
+      assert_equal [10, 10], lines.counts.first(2)
+      assert_equal ['> 111', '  103', '  102', '  101'], lines[-6, 4]
+    end
+  end
+
+  def test_shrink_tail_header_during_reload_sync
+    tmux.send_keys "seq 30 | #{FZF} --sync --tail 10 --header-lines 2 " \
+                   "--bind 'r:reload-sync(touch #{tempname}; cat #{FIFONAME}),z:change-header-lines(0),h:change-header-lines(2)'", :Enter
+    tmux.until { |lines| assert_equal ['> 21', '  2', '  1'], lines[-5, 3] }
+    tmux.send_keys :r
+    wait { assert_path_exists tempname }
+    tmux.send_keys :z
+    tmux.until do |lines|
+      assert_equal '> 21', lines[-3]
+      assert_equal [10, 10], lines.counts.first(2)
+    end
+    # The old header has scrolled out of the tail. Use the first two remaining rows.
+    tmux.send_keys :h
+    tmux.until do |lines|
+      assert_equal [8, 8], lines.counts.first(2)
+      assert_equal ['  22', '  21'], lines[-4, 2]
+    end
+    File.write(FIFONAME, (101..120).to_a.join("\n") + "\n")
+    tmux.until do |lines|
+      assert_equal [10, 10], lines.counts.first(2)
+      assert_equal ['  102', '  101'], lines[-4, 2]
+    end
+  end
+
   def test_header_lines_reverse
     tmux.send_keys "seq 100 | #{fzf('--header-lines=10 -q 5 --reverse')}", :Enter
     2.times do

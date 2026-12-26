@@ -28,6 +28,9 @@ func (cc *ChunkCache) Clear() {
 func (cc *ChunkCache) retire(chunk ...*Chunk) {
 	cc.mutex.Lock()
 	for _, c := range chunk {
+		// A scan using an earlier snapshot may still be in progress.
+		// Field changes can give that scan a different cache and mutex.
+		c.retired.Store(true)
 		delete(cc.cache, c)
 	}
 	cc.mutex.Unlock()
@@ -42,6 +45,9 @@ func (cc *ChunkCache) Add(chunk *Chunk, key string, bitmap ChunkBitmap, matchCou
 	cc.mutex.Lock()
 	defer cc.mutex.Unlock()
 
+	if chunk.retired.Load() {
+		return
+	}
 	qc, ok := cc.cache[chunk]
 	if !ok {
 		cc.cache[chunk] = &queryCache{}

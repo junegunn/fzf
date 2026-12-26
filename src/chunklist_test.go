@@ -115,6 +115,85 @@ func TestChunkListTail(t *testing.T) {
 	assertCount(tail, true)
 }
 
+func TestChunkListTailHeader(t *testing.T) {
+	const header, tail = chunkSize + 1, chunkSize - 1
+	for _, bounded := range []bool{false, true} {
+		var index int32
+		cl := NewChunkList(NewChunkCache(), func(item *Item, _ []byte) bool {
+			item.text.Index = index
+			index++
+			return true
+		})
+		cl.headerLines = header
+		if bounded {
+			cl.tail = tail
+		}
+		for _, total := range []int{tail, tail + 1, header + tail, 7*chunkSize + 3} {
+			for int(index) < total {
+				cl.Push(nil)
+			}
+			if bounded && CountItems(cl.chunks) > tail+2*chunkSize {
+				t.Fatal("unbounded input between snapshots")
+			}
+			s, _ := cl.snapshot(tail)
+			items := s.header(header)
+			if len(items) != min(total, header) {
+				t.Fatal("missing header lines")
+			}
+			for i := range items {
+				if int(items[i].Index()) != i {
+					t.Fatalf("header %d changed at %d items", i, total)
+				}
+			}
+			body := s.body(header)
+			start := max(header, total-tail)
+			if CountItems(body) != max(0, total-start) || len(body) > 0 && int(body[0].items[0].Index()) != start {
+				t.Fatalf("incorrect tail at %d items", total)
+			}
+		}
+	}
+}
+
+func TestChunkListTailBeforeSnapshot(t *testing.T) {
+	var index int32
+	cl := NewChunkList(NewChunkCache(), func(item *Item, _ []byte) bool {
+		item.text.Index = index
+		index++
+		return true
+	})
+	cl.tail, cl.headerLines = 2*chunkSize, 1
+	for range cl.tail {
+		cl.Push(nil)
+	}
+	first, _, _ := cl.Snapshot(cl.tail)
+	for _, c := range first {
+		cl.cache.Add(c, "q", ChunkBitmap{}, 0)
+	}
+	for range 10*chunkSize + 1 {
+		cl.Push(nil)
+	}
+	if CountItems(cl.chunks) > cl.tail+2*chunkSize {
+		t.Fatal("reader retained old chunks")
+	}
+	for i, c := range first {
+		if cl.cache.Lookup(c, "q") != nil {
+			t.Errorf("chunk %d stayed in the cache after scrolling out", i)
+		}
+		// An earlier scan may finish after the reader retired the chunk.
+		cl.cache.Add(c, "late", ChunkBitmap{}, 0)
+		if cl.cache.Lookup(c, "late") != nil {
+			t.Errorf("chunk %d re-entered the cache", i)
+		}
+	}
+	if first[0].items[0].Index() != 0 || CountItems(first) != cl.tail {
+		t.Fatal("reader changed an active snapshot")
+	}
+	last, changed := cl.snapshot(cl.tail)
+	if !changed || last.header(1)[0].Index() != 0 || last.chunks[0].items[0].Index() != index-int32(cl.tail) {
+		t.Fatal("unexpected header or tail after deferring the snapshot")
+	}
+}
+
 func TestCopyItemsDuringSearch(t *testing.T) {
 	// A full middle chunk is shared with the matcher. It can become the
 	// first chunk of a new snapshot while the previous search is running.

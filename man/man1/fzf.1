@@ -171,7 +171,8 @@ Field delimiter regex for \fB\-\-nth\fR, \fB\-\-with\-nth\fR, and field index
 expressions (default: AWK-style)
 .TP
 .B "\-\-tail=NUM"
-Maximum number of items to keep in memory. This is useful when you want to
+Maximum number of items to keep in memory, excluding the sticky header lines
+specified by \fB\-\-header\-lines\fR. This is useful when you want to
 browse an endless stream of data (e.g. log stream) with fzf while limiting
 memory usage.
 

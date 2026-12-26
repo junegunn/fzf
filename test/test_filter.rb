@@ -345,6 +345,14 @@ class TestFilter < TestBase
     assert_empty `seq 10 | #{FZF} --header-lines 3 -f "^1$"`.lines(chomp: true)
   end
 
+  def test_filter_tail
+    ['', '--no-sort'].each do |opts|
+      assert_equal %w[7 8 9], `seq 9 | #{FZF} #{opts} --tail 3 -f ''`.lines(chomp: true)
+      assert_equal %w[7 8 9], `seq 9 | #{FZF} #{opts} --tail 3 --header-lines 2 -f ''`.lines(chomp: true)
+      assert_equal %w[8 9], `seq 9 | #{FZF} #{opts} --tail 3 --header-lines 7 -f '!x'`.lines(chomp: true)
+    end
+  end
+
   def test_header_lines_filter_with_nth
     writelines(%w[a:1 b:2 c:3 d:4 e:5])
     assert_equal %w[c:3 d:4 e:5],
