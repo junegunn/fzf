@@ -7,7 +7,8 @@ import (
 )
 
 func TestConcurrentExecCommand(t *testing.T) {
-	x := NewExecutor("bash --norc -c")
+	// Two arguments, so that the parsed slice has spare capacity
+	x := NewExecutor("sh -e -c")
 	for _, command := range []string{"echo primary", "echo secondary"} {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
