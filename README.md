@@ -27,7 +27,7 @@
 
 fzf is a general-purpose command-line fuzzy finder and an interactive terminal toolkit.
 
-<img src="https://raw.githubusercontent.com/junegunn/i/master/fzf-preview.png" width=640>
+<img src="https://raw.githubusercontent.com/junegunn/i/master/fzf-0.77.0.png">
 
 Whether you're selecting files, browsing command history, previewing data,
 navigating complex datasets with fuzzy matching, or creating custom menus and
