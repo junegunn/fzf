@@ -54,30 +54,6 @@ func TestAsUint16(t *testing.T) {
 	}
 }
 
-func TestOnce(t *testing.T) {
-	o := Once(false)
-	if o() {
-		t.Error("Expected: false")
-	}
-	if !o() {
-		t.Error("Expected: true")
-	}
-	if !o() {
-		t.Error("Expected: true")
-	}
-
-	o = Once(true)
-	if !o() {
-		t.Error("Expected: true")
-	}
-	if o() {
-		t.Error("Expected: false")
-	}
-	if o() {
-		t.Error("Expected: false")
-	}
-}
-
 func TestRunesWidth(t *testing.T) {
 	for _, args := range [][]int{
 		{100, 5, -1},
