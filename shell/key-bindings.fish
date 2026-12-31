@@ -195,13 +195,23 @@ function fzf_key_bindings
     # Output the show or hide preview option, according to the terminal size,
     # the type of highlighted command, and selection count.
     function $f.transform_preview -a fzf_tabstop
+      if test "$FZF_COLUMNS" -lt 88
+        echo "hide-preview+hide-preview2"
+        return
+      end
+
+      if test "$FZF_SELECT_COUNT" -gt 0
+        echo "show-preview+show-preview2"
+        return
+      end
+
       switch "$FZF_WITH_NTH"
         case 1,3..; set -f fields 1,3
         case 2..; set -f fields 2,3
         case '*'; set -f fields 3
       end
 
-      set -l command_length (string replace -ra -- '\n|\r' _ "$FZF_CURRENT_ITEM" | string split -f $fields -m 2 -- \t | string length --visible)
+      set -l command_length (string replace -ra -- '\\n|\\r' '_' "$FZF_CURRENT_ITEM" | string split -f $fields -m 2 \t | string length --visible)
       if set -lq command_length[2]
         set -f required_columns (math "ceil(($command_length[1] + 1) / $fzf_tabstop) x $fzf_tabstop + 3 + $command_length[2]")
       else
@@ -210,10 +220,12 @@ function fzf_key_bindings
 
       set -l lines_count (string collect -- $FZF_CURRENT_ITEM | fish_indent | count)
 
-      if test "$FZF_COLUMNS" -gt 88 -a \( "$FZF_SELECT_COUNT" -gt 0 -o \( -z "$FZF_WRAP" -a $required_columns -gt $FZF_COLUMNS \) -o $lines_count -gt 1 \)
-        echo show-preview
+      echo -n "hide-preview2+"
+
+      if test "$lines_count" -gt 1 -o \( -z "$FZF_WRAP" -a "$required_columns" -gt "$FZF_COLUMNS" \)
+        echo "show-preview"
       else
-        echo hide-preview
+        echo "hide-preview"
       end
     end
 
@@ -221,19 +233,19 @@ function fzf_key_bindings
     # highlighting colors that are passed as arguments.
     function $f.preview -a fzf_file
       for fish_color in $argv[2..]
-        set -g -- (string split -- \t $fish_color)
+        set -f -- (string split -- \t $fish_color)
       end
 
       set -l -- indent_opt '--ansi'
-      string match -q -- '3.*' $version
-      or set -a -- indent_opt '--only-indent'
 
-      if test "$FZF_SELECT_COUNT" -gt 0
+      if test "$FZF_SELECT_COUNT" -gt 0 -a -n "$fzf_file"
+        string match -q -- '3.*' $version
+        or set -a -- indent_opt '--only-indent'
+
         string split0 <$fzf_file | fish_indent $indent_opt
-        echo -n \n
+      else
+        string replace -r -- '\\t[^\\t]*\\t' '\\n' \#\ $FZF_CURRENT_ITEM | fish_indent $indent_opt
       end
-
-      string replace -r -- '\\t[^\\t]*\\t' '\\n' \#\ $FZF_CURRENT_ITEM | fish_indent $indent_opt[1]
     end
 
     # The arguments for the preview function, containing the currently defined
@@ -265,20 +277,19 @@ function fzf_key_bindings
       case 2..; set -f prefix_length $timeformat_length
       case '*'; set -f prefix_length 0
     end
-    set -l wrap_tabs
-    if test "$prefix_length" -gt 0
-      set wrap_tabs (string repeat -Nn (math "ceil(($prefix_length + 1)/ $tabstop)") \t)
-    end
+    set -l wrap_tabs (test "$prefix_length" -gt 0; and string repeat -Nn (math "ceil(($prefix_length + 1) / $tabstop)") \t)
 
     # Set preview options unless a preview command is already set by user
-    if string match -qr -- '--preview[= ]' "$FZF_CTRL_R_OPTS"
+    if string match -qr -- '--preview[\\d]*[= ]' "$FZF_CTRL_R_OPTS"
       set -p FZF_CTRL_R_OPTS "--bind='alt-t:change-with-nth($change_with_nth)'"
     else
       set -p -- FZF_CTRL_R_OPTS \
-      "--preview='$f.preview {+sf3..} $preview_color_args'" \
-      "--preview-window='right,50%,wrap-word,follow,info,hidden'" \
-      "--bind='focus,multi,resize:bg-transform:$f.transform_preview $tabstop'" \
-      "--bind='alt-t:change-with-nth($change_with_nth)+bg-transform($f.transform_preview $tabstop)'"
+        "--preview='$f.preview {+sf3..} $preview_color_args'" \
+        "--preview2='$f.preview \"\" $preview_color_args'" \
+        "--preview-window='right,50%,wrap-word,follow,info,hidden'" \
+        "--preview2-window='40%,wrap-word,nofollow,info,hidden'" \
+        "--bind='alt-t:change-with-nth($change_with_nth)'" \
+        "--bind='alt-t,focus,multi,resize:+bg-transform($f.transform_preview $tabstop)'"
     end
 
     # Create temporary files for storing commands selected for deletion, and
@@ -295,8 +306,8 @@ function fzf_key_bindings
 
     # Finalize fzf options
     set -lx -- FZF_DEFAULT_OPTS (string join ' ' -- $defaults \
-      "--nth=2..,.. --scheme=history --multi --no-multi-line" \
-      "--no-wrap --wrap-sign='$wrap_tabs↳ ' --preview-wrap-sign='↳ ' --freeze-left=1" \
+      "--nth=2..,.. --scheme=history --multi --no-multi-line --freeze-left=1" \
+      "--no-wrap --wrap-sign='$wrap_tabs↳ ' --preview-wrap-sign='↳ ' --preview2-wrap-sign='↳ '" \
       "--bind='alt-enter:execute-silent(unlink -- $no_reformat_flag &>/dev/null)+accept'" \
       '--bind='(string escape -n -- "shift-delete:execute-silent(cat {+sf3..} >> $delete_path)+exclude-multi") \
       '--bind='(string escape -n -- "ctrl-z:transform(true > $delete_path && echo restore-excluded)") \
