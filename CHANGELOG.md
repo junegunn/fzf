@@ -1,6 +1,10 @@
 CHANGELOG
 =========
 
+0.77.1
+------
+- [fish] Use the secondary preview for the highlighted command in CTRL-R when there are selected commands (#5013) (@bitraid)
+
 0.77.0
 ------
 - Added `--preview2` to run a second preview command alongside `--preview`
